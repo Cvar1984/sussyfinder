@@ -16,9 +16,9 @@ function sh(cmd, args, input) {
 /**
  * Check a corpus out at its pin, holding only what the scanner reads
  * (sparsePatterns()). A new one is fetched blob-less at depth 1, so git
- * downloads the pinned commit's trees and then only the files checked out:
- * 4shen/webshell is 8 GB whole, the PHP of its shell half about 1 GB. One
- * already there just gets the patterns again (they change with exclude).
+ * downloads the pinned commit's trees and then only the files checked out,
+ * a small part of most sample repositories. One already there just gets the
+ * patterns again (they change with exclude).
  */
 function checkoutCorpus(c) {
     const git = (...args) => sh('git', ['-C', c.path].concat(args));
@@ -48,11 +48,11 @@ commit only (depth 1, file contents fetched only for what is checked out), and
 checks out only the files the scanner reads: under the corpus's subdir, minus
 its exclude folders. Without options it fetches the benchmark set (enough for
 unit, bench, ui and matrix); --all fetches every sample corpus, which train
-uses (about 12 GB with git's data). Run it again after changing a corpus's
+uses (many GB). Run it again after changing a corpus's
 exclude: corpora already there get the new checkout. The samples are
 real, working webshells: keep the checkout out of any web root.`,
     options: {
-        all: { type: 'boolean', help: 'every sample corpus, for train (about 12 GB)' },
+        all: { type: 'boolean', help: 'every sample corpus, for train (many GB)' },
         corpus: { type: 'string', arg: 'name', help: 'just this corpus (e.g. after changing its exclude)' },
         phtest: { type: 'boolean', help: 'the PHTest submodule (legacy PHP builds for matrix --php all)' },
         docker: { type: 'boolean', help: `pull the php:<v>-apache images matrix uses (${DEFAULT_VERSIONS})` },

@@ -101,7 +101,7 @@ const SCANNED = ['*.[sS][hH]*', '!*.[sS][hH]*.*', '*.[pP][hH]*', '*.[iI][nN][cC]
 /**
  * The sparse checkout of a corpus: the files the scanner reads, under its
  * subdir, minus its exclude folders. Everything else in a sample repository
- * (READMEs, images, archives, JSP, a 1.7 GB pile of .txt) is never checked
+ * (READMEs, images, archives, JSP, piles of .txt) is never checked
  * out, and with a blob-less fetch never downloaded.
  */
 function sparsePatterns(c) {

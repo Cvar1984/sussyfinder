@@ -2155,8 +2155,8 @@ function mhrCredentials()
  * path isn't sent whole: "dirs" holds every directory of the page once, and
  * "readable" / "not_readable" are flat [dir index, name, dir index, name, ...]
  * lists, joined by the page as dirs[i] + '/' + name. Directories keep "/"
- * unencoded, so a joined path is the usual encoded form (453,627 files: 61 MB
- * of JSON as whole rawurlencode()d paths, 25 MB so).
+ * unencoded, so a joined path is the usual encoded form, at well under half
+ * the size of sending every path whole.
  *
  * @return array
  */
@@ -2295,8 +2295,8 @@ function ajaxRespond($data)
     $data['warnings'] = array_values($warnings);
     $json = jsonEncode($data);
     // Gzipped when the browser takes it: a big site's file list is tens of MB
-    // of JSON and about a twentieth of that compressed (453,627 files:
-    // 25 MB -> 3 MB). Not when PHP compresses its output itself already.
+    // of JSON and a small fraction of that compressed. Not when PHP
+    // compresses its output itself already.
     $accept = isset($_SERVER['HTTP_ACCEPT_ENCODING']) ? $_SERVER['HTTP_ACCEPT_ENCODING'] : '';
     if (preg_match('/\bgzip\b/i', $accept) && functionAvailable('gzencode') && !ini_get('zlib.output_compression') && !headers_sent()) {
         header('Content-Encoding: gzip');
@@ -2969,8 +2969,8 @@ if (isset($_POST['ajax_action'])) {
             const VERIFIED_MAX = ANOMALY_SCORE / 2;
 
             // Whole-file Shannon entropy (bits/byte, computed server-side) above
-            // this means packed/encoded content: 98/202 test webshells vs 1/1927
-            // benign files (test/run bench).
+            // this means packed/encoded content: plain source sits well below it,
+            // a large share of webshells above (test/run bench).
             const HIGH_ENTROPY = 5.5;
 
             // Needles by role ($tokenRoles in PHP: critical, obfuscation, upload,
@@ -3042,7 +3042,7 @@ if (isset($_POST['ajax_action'])) {
 
                 // A webshell's header shows the box it landed on: OS, user and uid,
                 // disk space, PHP settings. Benign code rarely asks for two of these
-                // at once (2+: 79/211 test webshells, 0/1927 benign files)
+                // at once
                 let recon = 0;
                 for (var r = 0; r < tokens.length; r++) {
                     if (ROLES.recon.has(tokens[r])) recon++;
@@ -3059,25 +3059,21 @@ if (isset($_POST['ajax_action'])) {
             // (null when unavailable or disabled).
             // Score at or above which the model alone flags a file (a ranking
             // score from training, not a calibrated probability). Set for recall:
-            // a missed webshell costs more than a false positive. Held out, 0.8
-            // (with ML_FLOOR 0.4) missed 17 of 1,581 standalone shells and caught
-            // 91% of 1,545 injected ones, for 1.9% benign false positives; the
-            // earlier 0.9 / 0.6 missed 43 and caught 85%, for 1.4% (test/run train)
+            // a missed webshell costs more than a false positive (test/run train
+            // reports the held-out rates)
             const ML_THRESHOLD = 0.8;
             // The ML score adds threat points: none at or below ML_FLOOR, rising
             // linearly to ANOMALY_SCORE (the anomaly / HIGH RISK bar) at
             // ML_THRESHOLD, then to CRITICAL_SCORE at ML_CRITICAL and on at the
-            // same slope (17.3 at 1.0). Lower adds false positives, higher loses
-            // catches (test/run train reports the sweep on held-out scores)
+            // same slope. Lower adds false positives, higher loses catches
+            // (test/run train reports the sweep on held-out scores)
             const ML_FLOOR = 0.4;
             // ML score at which the model alone makes a file critical. The rule
             // score grows with file size (one weight per matched needle), so a
             // big CMS file collects points a small shell never does; ML points
-            // don't, and a confident model should outrank that. Held out, ML
-            // capped at 10 points put 72.9% of standalone shells in critical;
-            // this puts 95.9% (injected 72.8% -> 84.9%) for benign critical
-            // 0.3% -> 0.6%. The anomaly set doesn't change: nothing below
-            // ML_THRESHOLD moved. 0.92 adds 8 shells for 289 more benign.
+            // don't, and a confident model should outrank that. It moves files
+            // into critical only: nothing below ML_THRESHOLD changes. Lower adds
+            // a few shells for many more benign files in critical.
             const ML_CRITICAL = 0.95;
             // Per-unit scoring (mlScoreUnits): a single top-level function or
             // class counts as a shell on its own only if it independently clears
@@ -3165,9 +3161,8 @@ if (isset($_POST['ajax_action'])) {
             /**
              * A feature row as the scoring takes it: its ML score worked out once
              * (null for .htaccess files, which the model wasn't trained on) and
-             * the hex bitmaps left out. They are most of a row's size (about 1.5
-             * of 2.4 KB) and nothing needs them once scored, so a big site's
-             * results fit in the browser.
+             * the hex bitmaps left out. They are most of a row's size and nothing
+             * needs them once scored, so a big site's results fit in the browser.
              * @param {Object} d row from the server, with ml_features / ml_units
              * @return {Object} a copy with mlScore and without the bitmaps
              */
@@ -3355,17 +3350,13 @@ if (isset($_POST['ajax_action'])) {
                     // isAnomaly on their own. Only content/threat-based signals do.
                     //
                     // zSize is computed and still shown (chart/columns/tooltips) but not
-                    // used as a trigger: tested against 203 real webshells + ~1450 legit
-                    // WordPress/Laravel files, it never uniquely caught a webshell (every
-                    // one it flagged was already caught by threatScore or another signal)
-                    // while being the single largest false-positive source — plain file
-                    // size just isn't a meaningful malice signal on its own. zSusp
-                    // dropped out for the same reason (0 unique catches, 5 false
-                    // positives in test/run bench): the weighted threatScore
-                    // already covers "many suspicious tokens". The residual (more
-                    // matched tokens than the file's size predicts) dropped out once
-                    // the recon bonus scored what it was catching: its only unique
-                    // webshell catches were recon-heavy shells, for 7 false positives.
+                    // used as a trigger: it never caught a webshell the other signals
+                    // missed, while being the largest false-positive source — plain file
+                    // size isn't a malice signal on its own. zSusp dropped out for the
+                    // same reason: the weighted threatScore already covers "many
+                    // suspicious tokens". The residual (more matched tokens than the
+                    // file's size predicts) dropped out once the recon bonus scored
+                    // what it was catching, recon-heavy shells.
                     //
                     // Entropy only matters on the high side; a near-empty stub
                     // isn't an outlier worth reviewing. A verified file's statistics
