@@ -13,7 +13,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { ROOT, CORPORA, MAX_BUFFER } = require('./paths');
-const { parseRows } = require('./php');
+const { readRows } = require('./php');
 
 function loadCorpora() {
     const subs = new Map();
@@ -89,7 +89,7 @@ const isShellSample = row => isRunnable(row) && !notShells().has(row.md5);
 const contentOnly = rows => { rows.forEach(d => { d.mtime = 0; d.ctime = 0; }); return rows; };
 
 /** A corpus's extracted rows (its cache file), timestamps zeroed */
-const corpusRows = (c, cacheFile) => contentOnly(parseRows(fs.readFileSync(cacheFile, 'utf8')));
+const corpusRows = (c, cacheFile) => contentOnly(readRows(cacheFile));
 
 // Git (gitignore-style) patterns for the file names main.php's $pattern scans:
 // .ph*, .inc, .htaccess and .sh* names (but not "x.sh3ll.txt"), names with a

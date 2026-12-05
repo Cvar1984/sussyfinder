@@ -53,4 +53,24 @@ function parseRows(jsonl) {
     return [...byPath.values()];
 }
 
-module.exports = { phpString, phpJob, jobJson, runResumable, execAsync, parseRows };
+/**
+ * parseRows() of a file, read a chunk at a time: a big corpus's rows can be
+ * longer than the longest string Node can hold.
+ */
+function readRows(file) {
+    const byPath = new Map(), fd = fs.openSync(file, 'r'), buf = Buffer.alloc(1 << 26);
+    let rest = '', n;
+    try {
+        while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+            const lines = (rest + buf.toString('utf8', 0, n)).split('\n');
+            rest = lines.pop();
+            for (const line of lines) if (line) { const row = JSON.parse(line); byPath.set(row.path, row); }
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+    if (rest) { const row = JSON.parse(rest); byPath.set(row.path, row); }
+    return [...byPath.values()];
+}
+
+module.exports = { phpString, phpJob, jobJson, runResumable, execAsync, parseRows, readRows };

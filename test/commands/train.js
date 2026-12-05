@@ -20,7 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { MODEL } = require('../lib/paths');
-const { parseRows } = require('../lib/php');
+const { readRows } = require('../lib/php');
 const { loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
 const { phpConstant, loadScoring, constant } = require('../lib/scanner');
 const { rates, pct, groupBy } = require('../lib/util');
@@ -127,7 +127,7 @@ function printInjected(injected, models, ctx) {
 /** --check DIR: score a directory the model never saw (all assumed benign) */
 async function checkDir(dir, model, ctx) {
     const tmp = path.join(tempDir('check'), 'rows.jsonl');
-    const rows = contentOnly(parseRows(fs.readFileSync(await ml.extractTo(path.resolve(dir), tmp), 'utf8')))
+    const rows = contentOnly(readRows(await ml.extractTo(path.resolve(dir), tmp)))
         .filter(d => d.ml_features && !d.is_htaccess);
     const scored = ctx.analyzeData(rows.map(ctx.withMlScore), constant(ctx, 'Z_THRESHOLD'));
     const score = ml.scorerUnits(model, constant(ctx, 'ML_UNIT_FLOOR')), threshold = constant(ctx, 'ML_THRESHOLD');

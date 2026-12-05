@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const { MAIN, PHP_JOBS, ROW_CACHE: CACHE_DIR } = require('./paths');
-const { phpJob, runResumable, execAsync, parseRows } = require('./php');
+const { phpJob, runResumable, execAsync, readRows } = require('./php');
 const { isHost, pairUp, runInjection } = require('./inject');
 const { tempDir } = require('./cleanup');
 const { isRunnable, notShells, corpusRows } = require('./corpora');
@@ -221,7 +221,7 @@ async function injectSamples(samples, key) {
         fs.renameSync(cache + '.tmp', cache);
         fs.readdirSync(CACHE_DIR).filter(f => /^injected-[0-9a-f]{12}\.jsonl$/.test(f) && path.join(CACHE_DIR, f) !== cache).forEach(f => fs.rmSync(path.join(CACHE_DIR, f)));
     }
-    const byId = new Map(parseRows(fs.readFileSync(cache, 'utf8')).filter(r => r.ml_features).map(r => [r.path, r]));
+    const byId = new Map(readRows(cache).filter(r => r.ml_features).map(r => [r.path, r]));
     return pairs.filter(p => byId.has(p.id)).map(p => {
         const row = byId.get(p.id);
         return { shell: p.shell, host: p.host, fold: p.shell.fold, row, bits: decodeBits(row.ml_features), unitBits: (row.ml_units || []).map(decodeBits) };
