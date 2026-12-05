@@ -26,7 +26,7 @@ function loadCorpora() {
         if (!m) continue;
         corpora.push({
             name: m[2], path: s.path, label: m[1] === 'positive' ? 'shell' : 'benign',
-            family: s.family || m[2], dir: path.join(ROOT, s.path, s.subdir || ''),
+            family: s.family || m[2], subdir: s.subdir || '', dir: path.join(ROOT, s.path, s.subdir || ''),
             commit: pinned.get(s.path), benchmark: s.benchmark === 'true',
         });
     }

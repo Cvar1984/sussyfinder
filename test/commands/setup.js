@@ -16,19 +16,30 @@ module.exports = {
     name: 'setup',
     summary: 'fetch the samples (benchmark set, or --all), PHTest and the Docker images',
     about: `
-Initialises the sample submodules the other commands read. Without options it
-fetches the benchmark set (enough for unit, bench, ui and matrix); --all
-fetches every sample corpus, which train uses (over 10 GB). The samples are
+Initialises the sample submodules the other commands read, each at its pinned
+commit only (depth 1) and, for a corpus that is one folder of a repository,
+that folder only. Without options it fetches the benchmark set (enough for
+unit, bench, ui and matrix); --all fetches every sample corpus, which train
+uses (about 25 GB with git's data). The samples are
 real, working webshells: keep the checkout out of any web root.`,
     options: {
-        all: { type: 'boolean', help: 'every sample corpus, for train (over 10 GB)' },
+        all: { type: 'boolean', help: 'every sample corpus, for train (about 25 GB)' },
         phtest: { type: 'boolean', help: 'the PHTest submodule (legacy PHP builds for matrix --php all)' },
         docker: { type: 'boolean', help: `pull the php:<v>-apache images matrix uses (${DEFAULT_VERSIONS})` },
     },
     examples: ['test/run setup', 'test/run setup --docker', 'test/run setup --all'],
     run(args) {
+        // One corpus at a time, only its pinned commit (depth 1), and only its
+        // subdir when it has one (a sparse checkout): a whole repository of
+        // which one folder is a corpus can be gigabytes (4shen/webshell is
+        // 8 GB, its two corpora 4 GB each), so fetching all at once can fill
+        // the disk before any is checked out at its pin
         const corpora = loadCorpora().filter(c => args.all || c.benchmark);
-        let ok = sh('git', ['submodule', 'update', '--init'].concat(corpora.map(c => c.path)));
+        let ok = true;
+        for (const c of corpora) {
+            ok = sh('git', ['submodule', 'update', '--init', '--depth', '1', '--', c.path]) && ok;
+            if (c.subdir) ok = sh('git', ['-C', c.path, 'sparse-checkout', 'set', c.subdir]) && ok;
+        }
         if (args.phtest) ok = sh('git', ['submodule', 'update', '--init', path.relative(ROOT, PHTEST)]) && ok;
         if (args.docker) {
             for (const v of DEFAULT_VERSIONS.split(',')) ok = sh('docker', ['pull', '-q', `php:${v}-apache`]) && ok;
