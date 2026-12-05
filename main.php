@@ -3384,6 +3384,12 @@ if (isset($_POST['ajax_action'])) {
                 return score >= CRITICAL_SCORE ? '#ff4444' : (score >= ANOMALY_SCORE ? '#ffaa00' : '#4a8bc2');
             }
 
+            // Threat order: highest score first; among equal scores the most
+            // recently modified first, since an intruder's files are usually new
+            function byThreat(a, b) {
+                return (b.threatScore || 0) - (a.threatScore || 0) || (b.mtime || 0) - (a.mtime || 0);
+            }
+
             function isCritical(d) {
                 return d.threatScore >= CRITICAL_SCORE || d.is_blacklisted;
             }
@@ -4038,7 +4044,7 @@ if (isset($_POST['ajax_action'])) {
                 _shown = new Set(filtered);
                 _shownVersion++;
 
-                if (currentSort === 'threat') filtered.sort((a, b) => (b.threatScore || 0) - (a.threatScore || 0));
+                if (currentSort === 'threat') filtered.sort(byThreat);
                 else if (currentSort === 'mtime') filtered.sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
                 else if (currentSort === 'tokens') filtered.sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0));
                 else if (currentSort === 'zSusp') filtered.sort((a, b) => Math.abs(b.zScores.susp) - Math.abs(a.zScores.susp));
@@ -4240,7 +4246,7 @@ if (isset($_POST['ajax_action'])) {
                     ${makeCard('Modification Range', formatDate(minMtime), `to ${formatDate(maxMtime)}`, 'info', 'all')}
                 `;
 
-                const topSusp = valid.slice().sort((a, b) => (b.threatScore || 0) - (a.threatScore || 0)).slice(0, 5);
+                const topSusp = valid.slice().sort(byThreat).slice(0, 5);
 
                 let suspHtml = '<h4>Top Threat Score Files</h4>';
                 if (topSusp.length === 0) {
@@ -4843,7 +4849,7 @@ if (isset($_POST['ajax_action'])) {
                             if (topFor !== _shownVersion) { // a hover redraw reuses it
                                 topFor = _shownVersion;
                                 top = valid.filter(d => passesTableFilters(d))
-                                    .sort((a, z) => (z.threatScore || 0) - (a.threatScore || 0)).slice(0, 12);
+                                    .sort(byThreat).slice(0, 12);
                             }
                             if (!top.length) {
                                 drawLabel(ctx, 'No files match the current filters.', c.w / 2, c.h / 2, 'center', '#888');
