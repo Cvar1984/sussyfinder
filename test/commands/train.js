@@ -199,7 +199,7 @@ one model per cross-validation fold plus the final one in worker threads, and
 prints held-out detection and false-positive rates: overall, at several ML
 thresholds, combined with the rules, and per benign family.
 
-Fetch the samples first: test/run setup --all (about 25 GB).
+Fetch the samples first: test/run setup --all (about 12 GB).
 Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures() or
 ML_BUCKETS changes, so older installs refuse the new model.`,
     options: {

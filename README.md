@@ -409,7 +409,7 @@ To turn the model off, set `_ML_` to `false` (see [Configuration](#configuration
 
 The samples live in `test/corpora/`: webshell collections in `positive/` and legitimate frameworks and CMSs across many releases in `noise/`, one submodule each; `.gitmodules` lists them all. [`test/README.md`](test/README.md) maps the whole test tree.
 
-Every sample is a git submodule pinned to an exact commit. Its folder sets its label: `positive` is a shell, `noise` is legitimate code. In `.gitmodules`, a sample entry can also carry `family` (corpora held out together in cross-validation, such as every WordPress release), `subdir` (the part of a repository that holds samples), `exclude` (comma-separated folders under it that aren't samples of its label, such as a backdoor collection inside a dataset's "benign" half), `release = false` (legitimate code that isn't laid out as a release, so `checksums.txt` doesn't list it) and `benchmark = true` (part of the quick benchmark set). Git ignores these extra keys; the test tooling reads them. The samples are:
+Every sample is a git submodule pinned to an exact commit. Its folder sets its label: `positive` is a shell, `noise` is legitimate code. In `.gitmodules`, a sample entry can also carry `family` (corpora held out together in cross-validation, such as every WordPress release), `subdir` (the part of a repository that holds samples), `exclude` (comma-separated folders under it that aren't samples of its label, such as a backdoor collection inside a dataset's "benign" half; they are never checked out), `release = false` (legitimate code that isn't laid out as a release, so `checksums.txt` doesn't list it) and `benchmark = true` (part of the quick benchmark set). Git ignores these extra keys; the test tooling reads them. The samples are:
 
 * **Webshells:** public webshell collections, plus well-known standalone shells.
 * **Legitimate code:** frameworks and CMSs such as Laravel, Symfony, Drupal, Joomla, Magento, WordPress and Open Journal Systems, each across many releases from old to current. A project that keeps its core in a nested submodule (OJS and its `pkp-lib`) has that core added as a sample of its own, since samples are checked out without nested submodules.
@@ -419,10 +419,10 @@ Submodules aren't downloaded by a normal clone. Fetch what you need:
 ```bash
 test/run setup            # the benchmark set
 test/run setup --phtest   # the legacy PHP builds
-test/run setup --all      # every sample (about 25 GB with git's data)
+test/run setup --all      # every sample (about 12 GB with git's data)
 ```
 
-Setup fetches one corpus at a time, only its pinned commit (depth 1), and for a corpus that is one folder of a repository, only that folder (a sparse checkout): 4shen/webshell is 8 GB checked out whole, but each of its two corpora is one folder of it.
+Setup fetches one corpus at a time, only its pinned commit (depth 1, file contents downloaded only for what is checked out), and checks out only the files the scanner reads: under the corpus's `subdir`, minus its `exclude` folders (a sparse checkout). Sample repositories are mostly other things, READMEs, images, archives, JSP, a gigabyte of `.txt` in 4shen/webshell, so every sample takes about 12 GB instead of 30. After changing a corpus's `exclude`, `test/run setup --corpus <name>` checks it out again.
 
 > **Warning:** the webshell corpora are real, working shells. They are only read and tokenized, never executed, but keep the checkout out of any web root. Inside a directory your web server runs PHP from, they are live backdoors.
 
@@ -432,7 +432,7 @@ Before training, the data is cleaned by:
 * removing `.htaccess` files
 * removing shell-collection files with no server code at all, such as README pages. A file counts as server code when it holds PHP or `main.php`'s `@foreign_code` rule sees ASP, JSP or Perl CGI in it; the benchmark uses the same test
 * removing files listed in [`test/corpora/not-shells.txt`](test/corpora/not-shells.txt): files that ship inside the webshell collections but aren't shells (libraries such as a bundled packer, configuration files, `phpinfo()` pages, include stubs). They are matched by MD5, so every copy is dropped from both training and the benchmark
-* leaving out each corpus's `exclude` folders: whole trees that a collection files under the wrong label, such as a webshell *detector*, framework console modules and bundled libraries in 4shen's shell half, and a backdoor collection and two deliberately vulnerable apps (DVWA, XVWA) in its benign half
+* not checking out each corpus's `exclude` folders: whole trees that a collection files under the wrong label, such as a webshell *detector*, framework console modules and bundled libraries in 4shen's shell half, and a backdoor collection and two deliberately vulnerable apps (DVWA, XVWA) in its benign half
 
 #### Accuracy
 

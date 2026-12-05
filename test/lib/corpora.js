@@ -4,7 +4,8 @@
 // Extra .gitmodules keys, which git ignores: "family" (corpora held out
 // together in cross-validation), "subdir" (the part of the repository holding
 // samples), "exclude" (comma-separated folders under it that aren't samples of
-// that label, such as a backdoor collection inside a "benign" dataset),
+// that label, such as a backdoor collection inside a "benign" dataset: setup
+// leaves them out of the checkout, see sparsePatterns()),
 // "release = false" (benign code that isn't a release's own layout, such as a
 // dataset of many projects, so checksums.txt doesn't list it) and "benchmark"
 // (part of the quick benchmark set).
@@ -87,10 +88,27 @@ const isShellSample = row => isRunnable(row) && !notShells().has(row.md5);
 /** Timestamps say when a corpus was copied, not anything about the file: score on content only */
 const contentOnly = rows => { rows.forEach(d => { d.mtime = 0; d.ctime = 0; }); return rows; };
 
-/** A corpus's extracted rows (its cache file), minus its "exclude" folders, timestamps zeroed */
-function corpusRows(c, cacheFile) {
-    const rows = parseRows(fs.readFileSync(cacheFile, 'utf8'));
-    return contentOnly(c.exclude.length ? rows.filter(d => !c.exclude.some(x => d.path.startsWith(x + '/'))) : rows);
+/** A corpus's extracted rows (its cache file), timestamps zeroed */
+const corpusRows = (c, cacheFile) => contentOnly(parseRows(fs.readFileSync(cacheFile, 'utf8')));
+
+// Git (gitignore-style) patterns for the file names main.php's $pattern scans:
+// .ph*, .inc, .htaccess and .sh* names (but not "x.sh3ll.txt"), names with a
+// .ph* inner extension (x.php.jpg) and .user.ini / php*.ini. A little wider
+// than $pattern, never narrower; the scanner checks every name again.
+const SCANNED = ['*.[sS][hH]*', '!*.[sS][hH]*.*', '*.[pP][hH]*', '*.[iI][nN][cC]', '*.[hH][tT][aA][cC][cC][eE][sS][sS]',
+    '.[uU][sS][eE][rR].[iI][nN][iI]', '[pP][hH][pP]*.[iI][nN][iI]'];
+
+/**
+ * The sparse checkout of a corpus: the files the scanner reads, under its
+ * subdir, minus its exclude folders. Everything else in a sample repository
+ * (READMEs, images, archives, JSP, a 1.7 GB pile of .txt) is never checked
+ * out, and with a blob-less fetch never downloaded.
+ */
+function sparsePatterns(c) {
+    const glob = p => p.replace(/[\\*?[\]!#]/g, '\\$&');
+    const base = c.subdir ? '/' + glob(c.subdir.replace(/^\/+|\/+$/g, '')) : '';
+    return SCANNED.map(p => p[0] === '!' ? '!' + base + '/**/' + p.slice(1) : base + '/**/' + p)
+        .concat(c.exclude.map(x => '!' + base + '/' + glob(x) + '/**'));
 }
 
-module.exports = { loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly, corpusRows };
+module.exports = { loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly, corpusRows, sparsePatterns };

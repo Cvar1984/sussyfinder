@@ -60,7 +60,7 @@ test/
 - **One copy of the scanner.** Every test uses the real `main.php`. The PHP jobs include it with `define('SUSSY_LIB', true)`, which stops it before it serves anything. The JS tests run its client-side scoring block, between the `// --- Client-side threat scoring` markers, in a Node `vm`.
 - **The PHP self-check** (`lib/selfcheck.js` with `php/selfcheck.php`) runs under `unit` on the local php and under `matrix` on every container, so every PHP version is held to the same expectations.
 - **The benchmark** (`lib/benchmark.js`) is the same code for `bench` and `matrix`. Only the target differs: the local php, or containers that mount the repository read-only, so a blacklist hit can't delete samples.
-- **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label), `release = false` (not listed in `checksums.txt`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
+- **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label, never checked out), `release = false` (not listed in `checksums.txt`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
 - **Feature rows are cached** per corpus commit in `corpora/.rows/`. They are re-extracted only when `main.php`'s extractor or `php/extract.php` changes.
 
 ## Adding things

@@ -25,7 +25,9 @@ const INJECT_PHP = path.join(PHP_JOBS, 'inject.php');
  * path, so a clone elsewhere reuses the same cache.
  */
 const featureKey = () => sha1(extractorSource() + fs.readFileSync(EXTRACT_PHP, 'utf8')).slice(0, 12);
-const cacheFile = (c, key) => path.join(CACHE_DIR, `${c.name}-${(c.commit || 'local').slice(0, 10)}-${key}.jsonl`);
+// A corpus's exclude list decides which files its checkout holds, so it is part of the key
+const cacheFile = (c, key) => path.join(CACHE_DIR, `${c.name}-${(c.commit || 'local').slice(0, 10)}-` +
+    `${c.exclude && c.exclude.length ? sha1(key + '\n' + c.exclude.join('\n')).slice(0, 12) : key}.jsonl`);
 
 /**
  * Run main.php's extractor over `dir`, writing one JSON row per file (paths
