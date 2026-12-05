@@ -110,6 +110,15 @@ $checksums = array(
         checksumVerified($cs . '/vendor/acme/lib/xsrc/A.php', $vendorMd5),
     ),
 );
+// scanReadablePaths() skips a release file like a whitelisted one: not when
+// blacklisted, not with the skip off, not at a path the release doesn't have
+$kept = array();
+foreach (array(array('/vendor/acme/lib/src/A.php', array(), true), array('/vendor/acme/lib/src/A.php', array($vendorMd5 => 1), true),
+    array('/vendor/acme/lib/src/A.php', array(), false), array('/vendor/acme/lib/xsrc/A.php', array(), true)) as $probe) {
+    $seen = array();
+    $kept[] = count(scanReadablePaths(array($cs . $probe[0]), array(), $probe[1], $tokenNeedles, $seen, false, $probe[2]));
+}
+$checksums['kept'] = $kept;
 
 // The download cache: kept downloads and 404s come back, fetchText() answers
 // from it without the network (example.invalid can't resolve), clearing empties it

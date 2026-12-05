@@ -184,6 +184,7 @@ function check(out, models) {
     if (!/\/site$/.test(cs.root || '')) failures.push(`checksumRoot: want .../site, got ${JSON.stringify(cs.root)}`);
     const want = checksumWant(cs.json === true);
     if (JSON.stringify(cs.verified) !== JSON.stringify(want)) failures.push(`checksumVerified: want ${JSON.stringify(want)}, got ${JSON.stringify(cs.verified)}`);
+    if (JSON.stringify(cs.kept) !== '[0,1,1,1]') failures.push(`release file skip: want [0,1,1,1] rows (skipped; blacklisted; skip off; other path), got ${JSON.stringify(cs.kept)}`);
     // Download cache: stored text, a kept 404 (null), not cached (false), the
     // same two through fetchText(), 2 files cleared, then gone; a temp folder
     // found; a folder others can write to refused

@@ -173,22 +173,6 @@ function jsTests() {
         // a big framework file (rules only) no longer outranks a shell the model is sure of
         assert(ctx.rulePoints(466) < ctx.rulePoints(40) + ctx.mlPoints(0.99), `framework ${ctx.rulePoints(466)} vs shell ${ctx.rulePoints(40) + ctx.mlPoints(0.99)}`);
     });
-    test('a verified release file scores below VERIFIED_MAX and isn\'t flagged, unless the blacklist or MHR names it', () => {
-        const ctx = loadScoring();
-        const file = (path, extra) => Object.assign({ path, matched_tokens: ['eval', 'base64_decode', '$_post'], total_tokens: 400, size: 9000,
-            mtime: 1e9, ctime: 1e9, owner: 1, entropy: 6, md5: 'x', mlScore: null, is_blacklisted: false, is_htaccess: false, duplicate_of: false }, extra);
-        const verified = { verified: 'acme release file a.php' };
-        const rows = ctx.analyzeData([file('plain.php', {}), file('verified.php', verified),
-            file('verified-more.php', Object.assign({}, verified, { matched_tokens: ['eval', 'system', 'base64_decode', '$_post', '$_get'] })),
-            file('verified-blacklisted.php', Object.assign({ is_blacklisted: true }, verified)),
-            file('verified-mhr.php', Object.assign({ mhr_hit: true }, verified))], constant(ctx, 'Z_THRESHOLD'));
-        const flagged = rows.map(d => d.isAnomaly);
-        assert(JSON.stringify(flagged) === '[true,false,false,true,true]', 'isAnomaly per row: ' + JSON.stringify(flagged));
-        assert(rows[1].contentScore >= constant(ctx, 'CRITICAL_SCORE') && rows[1].threatScore < constant(ctx, 'VERIFIED_MAX'),
-            `content ${rows[1].contentScore} held to ${rows[1].threatScore}`);
-        assert(rows[2].threatScore > rows[1].threatScore, 'verified files stay in order');
-        assert(rows[3].threatScore === 100 && rows[4].threatScore === 100, 'the blacklist and MHR still win');
-    });
     return tests;
 }
 

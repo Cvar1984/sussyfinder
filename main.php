@@ -57,7 +57,7 @@ function settingDefault($name, $value)
 settingDefault('_WHITELIST_', true);    // skip files whose MD5 is on the known-good list
 settingDefault('_BLACKLIST_', true);    // delete files whose MD5 is on the known-bad list
 settingDefault('_MHR_', true);          // Team Cymru Malware Hash Registry lookups
-settingDefault('_CHECKSUMS_', true);    // show files identical to an official release as verified, their score held down
+settingDefault('_CHECKSUMS_', true);    // skip files identical to an official release, like whitelisted ones
 settingDefault('_ML_', true);           // ML second opinion; false skips its feature extraction (~40% less analysis time)
 settingDefault('_MHR_USER_', '');       // MHR account; the page can also send one
 settingDefault('_MHR_PASS_', '');
@@ -1436,8 +1436,9 @@ function featureRow($path, $fields)
 /**
  * Analyse readable files into feature rows: token matching, structural
  * signals, entropy, ML features, list membership and duplicate-of. Files
- * whose MD5 is whitelisted are left out. Deleting blacklisted files is the
- * caller's business (actionProcess()).
+ * whose MD5 is whitelisted are left out, and with $skipVerified so are files
+ * identical to an official release (checksumVerified()) unless blacklisted.
+ * Deleting blacklisted files is the caller's business (actionProcess()).
  *
  * @param array $paths
  * @param array $whitelistMD5Sums md5 => anything
@@ -1445,9 +1446,11 @@ function featureRow($path, $fields)
  * @param array $tokenNeedles
  * @param array $localSeen md5 => first path seen with it; read and updated in place
  * @param bool $withMl compute ml_features (default: when _ML_ is on)
+ * @param bool $skipVerified leave out release files (off for the corpora's
+ *  rows, which must not depend on the network)
  * @return array feature rows
  */
-function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenNeedles, &$localSeen, $withMl = null)
+function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenNeedles, &$localSeen, $withMl = null, $skipVerified = false)
 {
     if ($withMl === null) {
         $withMl = _ML_;
@@ -1468,6 +1471,9 @@ function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenN
         }
         $md5 = md5($content);
         if (isset($whitelistMD5Sums[$md5])) {
+            continue;
+        }
+        if ($skipVerified && !isset($blacklistMD5Sums[$md5]) && checksumVerified($filePath, $md5) !== false) {
             continue;
         }
 
@@ -1854,8 +1860,8 @@ function blacklist()
 }
 
 // Vendor checksums. A file byte-identical to the one an official release ships
-// at that path is the vendor's code: the page shows it as verified and holds
-// its threat score down, unless a hash list or MHR names it. The proof is the
+// at that path is the vendor's code, so it is skipped like a whitelisted file,
+// unless the blacklist names it. The proof is the
 // file's own MD5, which an attacker can't make match without a second
 // preimage: injecting a shell changes the hash, and a planted file isn't in
 // the release. The sources are $checksumSources (manifests per install) and
@@ -2203,13 +2209,12 @@ function actionProcess()
     } else {
         $seen = array();
         $withMl = _ML_ && inputValue('ml') !== '0'; // '0': the page has no model to score with
-        $rows = scanReadablePaths($paths, whitelist(), blacklist(), $GLOBALS['tokenNeedles'], $seen, $withMl);
+        $rows = scanReadablePaths($paths, whitelist(), blacklist(), $GLOBALS['tokenNeedles'], $seen, $withMl, true);
     }
     foreach ($rows as $i => $row) {
         if ($row['is_blacklisted']) {
             $rows[$i]['error'] = unlinkWithReason($row['path']);
         }
-        $rows[$i]['verified'] = $row['is_blacklisted'] ? false : checksumVerified($row['path'], $row['md5']);
         $rows[$i]['path'] = rawurlencode($row['path']);
         $rows[$i]['duplicate_of'] = false;
     }
@@ -2913,7 +2918,7 @@ if (isset($_POST['ajax_action'])) {
                 <tr><td><code>near:"/path/to/file.php"</code> <code onclick="searchFor(this.textContent)">near:is:blacklisted~6h</code></td><td>files in the folder of that file, or of any file a query finds, or changed within an hour of one (<code>~30m</code>, <code>~6h</code>, <code>~2d</code> sets the window)</td>
                     <td><code>dir:"/path/to/folder"</code> <code onclick="searchFor(this.textContent)">date:2025-06-15T14..2025-06-15T16</code></td><td>exactly that folder; a time range (hour or minute)</td></tr>
                 <tr><td><code onclick="searchFor(this.textContent)">date:2025-06 date:>=2025-01-01</code></td><td>a year, month or day; before or after it</td>
-                    <td><code onclick="searchFor(this.textContent)">is:critical -is:verified</code></td><td>anomaly, critical, blacklisted, verified, duplicate, htaccess, unreadable, gone, mhr, ml, mlonly, rare, entropy</td></tr>
+                    <td><code onclick="searchFor(this.textContent)">is:critical -is:duplicate</code></td><td>anomaly, critical, blacklisted, duplicate, htaccess, unreadable, gone, mhr, ml, mlonly, rare, entropy</td></tr>
             </table>
         </div>
 
@@ -2964,10 +2969,6 @@ if (isset($_POST['ajax_action'])) {
             // Threat score at which a file is an anomaly (HIGH RISK), and CRITICAL
             const ANOMALY_SCORE = 8;
             const CRITICAL_SCORE = 15;
-            // A verified file (checksumVerified(): byte-identical to an official
-            // release) scores at most this, whatever its content scored
-            const VERIFIED_MAX = ANOMALY_SCORE / 2;
-
             // Whole-file Shannon entropy (bits/byte, computed server-side) above
             // this means packed/encoded content: plain source sits well below it,
             // a large share of webshells above (test/run bench).
@@ -3305,14 +3306,6 @@ if (isset($_POST['ajax_action'])) {
                     const ruleScore = calculateThreatScore(d, weights);
                     const rulePts = rulePoints(ruleScore);
                     let threatScore = Math.round((rulePts + mlPts) * 100) / 100;
-                    // A verified file is the vendor's code, so what its content scored
-                    // can't make it a threat: the score saturates below VERIFIED_MAX,
-                    // staying in order among verified files (7 -> 2.55, 466 -> 3.97).
-                    // The blacklist and MHR below still lift it to 100.
-                    const contentScore = threatScore;
-                    if (d.verified) {
-                        threatScore = Math.round(VERIFIED_MAX * threatScore / (threatScore + VERIFIED_MAX) * 100) / 100;
-                    }
 
                     if (d.is_blacklisted) {
                         threatScore = Math.max(threatScore, 100.0);
@@ -3345,7 +3338,6 @@ if (isset($_POST['ajax_action'])) {
                         mlOnly: false,
                         ruleScore: ruleScore,
                         rulePoints: rulePts,
-                        contentScore: contentScore,
                         threatScore: threatScore,
                         date: d.mtime ? formatDate(d.mtime) : 'N/A',
                         suspCount: suspCount
@@ -3375,13 +3367,11 @@ if (isset($_POST['ajax_action'])) {
                     // what it was catching, recon-heavy shells.
                     //
                     // Entropy only matters on the high side; a near-empty stub
-                    // isn't an outlier worth reviewing. A verified file's statistics
-                    // (an odd date, entropy or owner) don't count: its bytes are the
-                    // vendor's.
-                    const statistical = !d.verified && ((d.zScores.entropy > threshold) ||
+                    // isn't an outlier worth reviewing.
+                    const statistical = (d.zScores.entropy > threshold) ||
                         (Math.abs(d.zScores.mtime) > threshold) ||
                         (Math.abs(d.zScores.ctime) > threshold) ||
-                        d.rareOwner);
+                        d.rareOwner;
                     const otherTriggers = statistical || d.is_blacklisted || d.mhr_hit === true;
                     // ML points can lift a file over the bar, never pull one under it;
                     // mlOnly marks files flagged only because of them
@@ -3550,7 +3540,7 @@ if (isset($_POST['ajax_action'])) {
             // looks at one property. A word without a field matches the path or a
             // matched token (only tokens with "Tokens only"). Case is ignored.
             const SEARCH_FLAGS = {
-                anomaly: d => d.isAnomaly, critical: d => isCritical(d), blacklisted: d => d.is_blacklisted, verified: d => !!d.verified,
+                anomaly: d => d.isAnomaly, critical: d => isCritical(d), blacklisted: d => d.is_blacklisted,
                 duplicate: d => d.duplicate_of !== false, htaccess: d => d.is_htaccess, unreadable: d => d.is_unreadable && !d.gone,
                 gone: d => !!d.gone, mhr: d => !!d.mhr_hit, ml: d => d.mlPoints > 0, mlonly: d => d.mlOnly, rare: d => d.rareOwner,
                 entropy: d => !d.is_unreadable && d.entropy > HIGH_ENTROPY,
@@ -4016,9 +4006,6 @@ if (isset($_POST['ajax_action'])) {
                         (d.mlOnly ? '. Flagged only because of it' : '');
                     badge += badgeHtml('ML +' + d.mlPoints.toFixed(1), '#6a3d9a', why);
                 }
-                if (d.verified) {
-                    badge += badgeHtml('VERIFIED', '#2e7d32', 'Byte-identical to ' + d.verified + '; its content scored ' + d.contentScore.toFixed(1));
-                }
 
                 if (!status && d.matched_tokens && d.matched_tokens.length > 0) {
                     let tokens = d.matched_tokens.map(t => {
@@ -4125,7 +4112,6 @@ if (isset($_POST['ajax_action'])) {
                         else if (d.matched_tokens && d.matched_tokens.length > 0) {
                             line += ' (' + d.matched_tokens.join(', ') + ')';
                         }
-                        if (d.verified) line += ' [VERIFIED: ' + d.verified + ']';
                         if (!d.is_unreadable && d.size !== null) {
                             const sizeKB = (d.size / 1024).toFixed(1);
                             line += ` | ${d.date} | Size: ${sizeKB} KB | ThreatScore: ${d.threatScore.toFixed(1)}${d.mlScore !== null ? ' (rules ' + d.rulePoints.toFixed(1) + (d.rulePoints !== d.ruleScore ? ' of ' + d.ruleScore.toFixed(0) : '') + ' + ML ' + d.mlPoints.toFixed(1) + ' from ' + Math.round(d.mlScore * 100) + '%)' : ''} | Tokens: ${d.total_tokens} | Suspicious: ${d.suspCount} | Z-Susp: ${d.zScores.susp.toFixed(1)}`;
@@ -4216,7 +4202,6 @@ if (isset($_POST['ajax_action'])) {
                 const blacklisted = data.filter(d => d.is_blacklisted).length;
                 const duplicates = data.filter(d => d.duplicate_of !== false).length;
                 const htaccess = data.filter(d => d.is_htaccess).length;
-                const verified = data.filter(d => d.verified).length;
                 const anomalies = data.filter(d => d.isAnomaly).length;
                 const criticalCount = data.filter(isCritical).length;
 
@@ -4254,7 +4239,7 @@ if (isset($_POST['ajax_action'])) {
                 }
 
                 grid.innerHTML = `
-                    ${makeCard('Total Files', data.length, `${readable.length} readable, ${unreadable} unreadable, ${verified} verified`, 'info', 'all')}
+                    ${makeCard('Total Files', data.length, `${readable.length} readable, ${unreadable} unreadable`, 'info', 'all')}
                     ${makeCard('Critical Threats', criticalCount, `${anomalies} total anomalies flagged`, criticalCount > 0 ? 'danger' : 'success', 'critical')}
                     ${makeCard('Blacklisted', blacklisted, `${duplicates} duplicates, ${htaccess} .htaccess`, 'warning', 'blacklisted')}
                     ${makeCard('Average Size', `${(avgSize / 1024).toFixed(1)} KB`, `Min ${(minSize / 1024).toFixed(1)} | Max ${(maxSize / 1024).toFixed(1)}`, 'info', 'all')}

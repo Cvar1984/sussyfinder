@@ -61,7 +61,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 - `--augment` trades standalone shells for injected ones; off by default.
 - A feature change needs an `ML_FEATURE_VERSION` bump, which makes older installs refuse the model; small gains don't justify it.
 - Training scores each corpus alone, so site-level signals (entropy Z, folder bonuses) look useless there. Judge them on a real site's distribution.
-- Vendor checksums mark a file, they don't hide it: a release can be backdoored. The score saturates below `VERIFIED_MAX` inside `scoreRows()`, so every consumer follows. MD5, because PHP 4.3 has no `hash()`.
+- A file identical to an official release is skipped like a whitelisted one (owner's call), in `scanReadablePaths()` before analysis, unless blacklisted. A backdoored release passes too; `_CHECKSUMS_` off scans everything. The corpora's rows never skip, so they don't depend on the network. MD5, because PHP 4.3 has no `hash()`.
 - Learning on the live site was rejected: a site can't label its own files.
 - WordPress `xmlrpc.php` is blacklisted on purpose (owner's call): it is a common attack gateway and safe to delete.
 - No login (owner's call); the CSRF header is the only request check.

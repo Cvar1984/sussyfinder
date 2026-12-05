@@ -16,7 +16,7 @@ const { findChrome, spawnManaged, openPage } = require('../lib/browser');
 const { phpString } = require('../lib/php');
 
 const VIEWPORT = { width: 1400, height: 1000 }, DPR = 2;
-let DATA, VERIFIED; // VERIFIED: the WordPress file a local checksums.txt lists
+let DATA, RELEASE; // RELEASE: the WordPress file a local checksums.txt lists
 // The open page's helpers, set by run()
 let send, js, waitFor, mouse, click, pressEscape, setViewport, dialogs, errors;
 
@@ -49,8 +49,8 @@ function buildSandbox(box) {
     fs.mkdirSync(path.join(DATA, 'wp'));
     fs.readdirSync(wp).filter(f => f.endsWith('.php')).forEach(f => fs.copyFileSync(path.join(wp, f), path.join(DATA, 'wp', f)));
     // the largest copied file, so it has needles whose display can be checked
-    VERIFIED = fs.readdirSync(path.join(DATA, 'wp')).sort((a, b) => fs.statSync(path.join(DATA, 'wp', b)).size - fs.statSync(path.join(DATA, 'wp', a)).size || (a < b ? -1 : 1))[0];
-    fs.writeFileSync(checksums, `${md5(fs.readFileSync(path.join(DATA, 'wp', VERIFIED)))} wordpress wp/${VERIFIED}\n`);
+    RELEASE = fs.readdirSync(path.join(DATA, 'wp')).sort((a, b) => fs.statSync(path.join(DATA, 'wp', b)).size - fs.statSync(path.join(DATA, 'wp', a)).size || (a < b ? -1 : 1))[0];
+    fs.writeFileSync(checksums, `${md5(fs.readFileSync(path.join(DATA, 'wp', RELEASE)))} wordpress wp/${RELEASE}\n`);
     const xss = path.join(DATA, "a');alert(1);('.php");
     fs.writeFileSync(xss, '<?php eval($_GET[1]);');
     // distinct dates so the timeline has several buckets
@@ -147,19 +147,12 @@ async function testZoomAndResize() {
     check('charts resize with the window', await js(`_charts.every(c => c.canvas.width === Math.round(c.canvas.clientWidth * ${DPR}) && c.w === c.canvas.clientWidth)`), await js('_charts[0].canvas.clientWidth + "px"'));
 }
 
-async function testVerified() {
-    const d = await js(`(() => { const d = analyzedData.find(d => d.verified); return d ? { path: d.path, verified: d.verified, isAnomaly: d.isAnomaly,
-        threatScore: d.threatScore, contentScore: d.contentScore, tokens: d.matched_tokens } : null; })()`);
-    check('a file on the checksum list scans as verified and is not flagged', !!d && d.path.endsWith('/wp/' + VERIFIED) && d.isAnomaly === false
-        && /^wordpress release file wp\//.test(d.verified), JSON.stringify(d));
-    check('only that file is verified', await js('analyzedData.filter(d => d.verified).length') === 1);
-    check('its threat score is held below VERIFIED_MAX', !!d && d.threatScore < await js('VERIFIED_MAX') && d.threatScore <= d.contentScore,
-        d && `content ${d.contentScore} -> ${d.threatScore}`);
-    await js(`(() => { document.getElementById('searchInput').value = ${JSON.stringify(VERIFIED)}; applySearch(); return true; })()`); await sleep(200);
-    const row = await js(`(() => { const r = [...document.querySelectorAll('#result tr[data-path]')].find(r => r.innerHTML.includes('VERIFIED')); return r ? r.textContent : ''; })()`);
-    check('its row shows the VERIFIED badge', row !== '');
-    check('and still shows its matched tokens', !!d && d.tokens.length > 0 && d.tokens.every(t => row.includes(t)), d && d.tokens.join(', '));
-    await js(`(() => { document.getElementById('searchInput').value = ''; applySearch(); return true; })()`); await sleep(200);
+// The release file on the local checksum list is skipped like a whitelisted
+// one; every other copied WordPress file is listed
+async function testReleaseSkipped() {
+    const wp = await js(`analyzedData.filter(d => d.path.includes('/wp/')).map(d => d.path.split('/').pop())`);
+    check('a file on the checksum list is skipped like a whitelisted one', !wp.includes(RELEASE) && wp.length === fs.readdirSync(path.join(DATA, 'wp')).length - 1,
+        wp.length + ' other WordPress files listed');
 }
 
 // The Refresh button clears the server's download cache. The page then offers a
@@ -172,7 +165,7 @@ async function testRefreshDownloads() {
 }
 
 // What a scan found, for comparing two scans of the sandbox
-const RESULT = 'JSON.stringify(analyzedData.map(d => [d.path, d.threatScore, d.isAnomaly, d.duplicate_of, d.verified, d.mlScore]).sort())';
+const RESULT = 'JSON.stringify(analyzedData.map(d => [d.path, d.threatScore, d.isAnomaly, d.duplicate_of, d.mlScore]).sort())';
 
 // paged.php, with a stand-in for fetch() that answers some batches the way a
 // busy host does (503) and one the way a crash on one file does (500), resets
@@ -257,8 +250,8 @@ async function testSearch() {
     await same('name:/^class-/ ext:php', 'd => /^class-/i.test(d.path.split("/").pop()) && /\\.php$/i.test(d.path)');
     await same('"alert(1)"', 'd => d.path.includes("alert(1)")');
     await same('date:2024', 'd => d.mtime >= new Date(2024, 0, 1) / 1000 && d.mtime < new Date(2025, 0, 1) / 1000');
-    await same('is:verified', 'd => !!d.verified');
-    const target = await js('analyzedData.find(d => d.path.endsWith("/wp/" + ' + JSON.stringify(VERIFIED) + ')).path');
+    await same('is:anomaly', 'd => d.isAnomaly');
+    const target = await js('analyzedData.find(d => d.path.includes("/wp/")).path');
     await same('dir:' + JSON.stringify(target.slice(0, target.lastIndexOf('/'))), `d => d.path.startsWith(${JSON.stringify(target.slice(0, target.lastIndexOf('/') + 1))}) && !d.path.slice(${target.lastIndexOf('/') + 1}).includes('/')`);
     await same('date:2024-03-01T00..2024-03-01T23', 'd => d.mtime >= new Date(2024, 2, 1, 0) / 1000 && d.mtime < new Date(2024, 2, 2, 0) / 1000');
     const xss = await js('analyzedData.find(d => d.path.includes("alert(1)")).path');
@@ -268,10 +261,11 @@ async function testSearch() {
     // within the window of any of them
     const near = (targets, span) => `d => { const T = analyzedData.filter(${targets}), dir = p => p.slice(0, p.lastIndexOf("/"));
         return T.some(t => dir(t.path) === dir(d.path) || (t.mtime && d.mtime && Math.abs(t.mtime - d.mtime) <= ${span})); }`;
-    await same('near:is:verified', near('d => !!d.verified', 3600));
+    const wpError = 'd => d.path.endsWith("/class-wp-error.php")';
+    await same('near:name:class-wp-error.php', near(wpError, 3600));
     await same('near:("alert(1)" OR name:class-wp-error)', near('d => d.path.includes("alert(1)") || d.path.split("/").pop().includes("class-wp-error")', 3600));
     await same('near:(name:/^class-/ ext:php)~1m', near('d => /^class-.*\\.php$/i.test(d.path.split("/").pop())', 60));
-    await same('-near:is:verified', `d => !(${near('d => !!d.verified', 3600)})(d)`);
+    await same('-near:name:class-wp-error.php', `d => !(${near(wpError, 3600)})(d)`);
     await same('(token:eval OR token:system) -ext:inc', 'd => (d.matched_tokens || []).some(t => /eval|system/i.test(t)) && !/\\.inc$/i.test(d.path)');
     await js(`document.getElementById('searchInput').value = 'near:is:mhr'; applySearch(); true`);
     check('near: with no target says so', await js(`/near: no file matches is:mhr/.test(document.getElementById('searchInput').title)`));
@@ -283,7 +277,7 @@ async function testSearch() {
         window._realRows = analyzedData;
         const T0 = 1.7e9, T1 = T0 + 30 * 86400;
         const row = (path, mtime, ctime, extra) => Object.assign({ path, mtime, ctime, md5: path, size: 100, entropy: 4, total_tokens: 10, suspCount: 0,
-            matched_tokens: [], threatScore: 0, ruleScore: 0, mlScore: null, mlPoints: 0, isAnomaly: false, mlOnly: false, duplicate_of: false, verified: false,
+            matched_tokens: [], threatScore: 0, ruleScore: 0, mlScore: null, mlPoints: 0, isAnomaly: false, mlOnly: false, duplicate_of: false,
             is_blacklisted: false, is_htaccess: false, is_unreadable: false, rareOwner: false, owner: 1, date: '', zScores: { susp: 0, ctime: 0, mtime: 0, entropy: 0, size: 0, tokens: 0 } }, extra);
         const rows = [];
         for (let i = 0; i < 700; i++) rows.push(row('/site/core/f' + i + '.php', T0, T0));
@@ -383,7 +377,7 @@ by CHROME_BIN. Without a browser it prints SKIP and passes, unless
         await testHoverLinking();
         await testFilters();
         await testZoomAndResize();
-        await testVerified();
+        await testReleaseSkipped();
         await testHostileFileName();
         await testSearch();
         await testRefreshDownloads();

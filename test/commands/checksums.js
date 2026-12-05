@@ -1,7 +1,7 @@
 // `test/run checksums`: builds checksums.txt, the release-file part of
 // main.php's vendor checksums (checksumVerified()). A file byte-identical to
-// one of these, at a path ending in the same place in its release, is shown
-// as verified and never flagged.
+// one of these, at a path ending in the same place in its release, is skipped
+// like a whitelisted one.
 //
 // Only release files the scanner comes near flagging are listed (flagged, or
 // a threat score of at least --min-score), which keeps the list small enough
@@ -43,12 +43,12 @@ async function build(minScore) {
 
 module.exports = {
     name: 'checksums',
-    summary: 'build checksums.txt (release files main.php shows as verified); --write saves it',
+    summary: 'build checksums.txt (release files main.php skips); --write saves it',
     about: `
 Scores every file of the checked-out benign corpora (the releases under
 test/corpora/noise/) with the shipped rules and model, and lists the ones that
 are flagged or score at least --min-score as "<md5> <family> <path in the
-release>". main.php downloads the list and shows a file as verified when its
+release>". main.php downloads the list and skips a file when its
 MD5 matches and its path ends with the listed one. An MD5 found in a webshell
 corpus or blacklist.txt is never listed.
 

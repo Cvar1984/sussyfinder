@@ -36,7 +36,7 @@ flowchart LR
 ```
 
 1. **List.** The server walks the directory and returns the files whose names match `$pattern`, a page at a time, so a big site never runs into the host's time limit.
-2. **Process.** Batches of files go back to the server, several at once. For each file it computes the MD5 (skipping whitelisted files, deleting blacklisted ones), the byte entropy, the matched needles and structural signals, and the ML feature bitmaps. It also checks the file against official release checksums.
+2. **Process.** Batches of files go back to the server, several at once. For each file it computes the MD5, skips whitelisted files and files identical to an official release, deletes blacklisted ones, and extracts the byte entropy, the matched needles and structural signals, and the ML feature bitmaps.
 3. **Score.** The browser turns each row into a threat score (rules plus ML points), then, once every file is in, compares each file with the rest of the site.
 4. **Review.** The worst files come first; badges say why each one is listed.
 
@@ -69,14 +69,14 @@ test/              tests, benchmark and model training (test/README.md)
 
 ```mermaid
 flowchart TD
+    F[File] --> W{Whitelisted or an<br>official release file?}
+    W -- yes --> SK[Skipped]
+    W -- no --> T
     T[Matched needles and signals] --> R[Rule score]
     M[ML features] --> P[ML score P] --> MP[ML points]
     R --> S[Threat score]
     MP --> S
-    S --> V{Verified release file?}
-    V -- yes --> VS[Held below half the anomaly bar]
-    V -- no --> K
-    VS --> K{Blacklist or MHR?}
+    S --> K{Blacklist or MHR?}
     K -- yes --> H[Score 100]
     K -- no --> Z[Compared with the whole site]
     H --> Z
@@ -146,13 +146,7 @@ $$
 
 The rule score grows with the number of needles a file matches, so a large framework file can collect hundreds of points. Above the critical bar $C$ it therefore counts only logarithmically ($k$ is `RULE_SPREAD`): flags don't change, but among critical files the ML score decides the order, so a confident shell isn't buried under big vendor files. Each row shows the split, for example `rules 21.1 of 466 + ML 17.3`. Files with equal scores are listed most recent first.
 
-A file byte-identical to an official release file (see [checksums](#hash-lists-checksums-and-the-model)) is vendor code, so its score saturates below $V$ (`VERIFIED_MAX`, half the anomaly bar):
-
-$$
-S_{\mathrm{verified}} = \frac{V S}{S + V}
-$$
-
-A blacklist or MHR match lifts the score to 100 either way.
+A blacklist or MHR match lifts the score to 100.
 
 ### Site statistics
 
@@ -178,7 +172,7 @@ $$
 \mathrm{anomaly} = \left(S \ge A\right) \lor \left(Z_{\mathrm{entropy}} > T\right) \lor \left(\left| Z_{\mathrm{mtime}} \right| > T\right) \lor \left(\left| Z_{\mathrm{gap}} \right| > T\right) \lor \mathrm{rare~owner}
 $$
 
-$T$ is the **Z-threshold** in the page (default `Z_THRESHOLD`). A rare owner owns only a small share of the site's files, such as the web server user among files deployed over FTP. Blacklisted, MHR-flagged and unreadable files are always anomalies; verified files skip the statistical tests. Critical means $S \ge C$.
+$T$ is the **Z-threshold** in the page (default `Z_THRESHOLD`). A rare owner owns only a small share of the site's files, such as the web server user among files deployed over FTP. Blacklisted, MHR-flagged and unreadable files are always anomalies. Critical means $S \ge C$.
 
 ## Search
 
@@ -191,15 +185,15 @@ Press <kbd>/</kbd> to search and <kbd>Esc</kbd> to clear; the **?** button lists
 | `path:` `name:` `dir:` `token:` `ext:` `md5:` `owner:` | one property |
 | `score:>=15` `ml:>80` `size:>100k` `entropy:>5.5` `hits:3..10` | numbers and ranges |
 | `date:7d`, `date:2025-06`, `date:>=2025-01-01` | recent, a period, before or after |
-| `is:critical`, `is:verified`, `is:blacklisted`, ... | badges and flags |
+| `is:critical`, `is:anomaly`, `is:blacklisted`, ... | badges and flags |
 | `near:"/path/file.php"`, `near:is:blacklisted~6h` | files in the same folder as the targets, or changed close to them in mtime or ctime |
 
-`near:is:blacklisted -is:blacklisted -is:verified` shows what else an intruder dropped or edited. A time shared by a large part of the site (a deploy or a restore) says nothing and is skipped; the box's tooltip says so.
+`near:is:blacklisted -is:blacklisted` shows what else an intruder dropped or edited. A time shared by a large part of the site (a deploy or a restore) says nothing and is skipped; the box's tooltip says so.
 
 ## Hash lists, checksums and the model
 
 * **Whitelist:** known-good MD5s, skipped. **Blacklist:** known-bad MD5s, deleted. Both come from this repository; contributions to the blacklist should include the file.
-* **Vendor checksums:** WordPress core and wordpress.org plugin checksums come from WordPress's APIs; `checksums.txt` covers release files of other projects that the scanner comes near flagging. A path must end the way it does in the release, and changing one byte changes the MD5, so a shell can't hide behind a checksum.
+* **Vendor checksums:** a file identical to an official release file is skipped like a whitelisted one, unless the blacklist names it. WordPress core and wordpress.org plugin checksums come from WordPress's APIs; `checksums.txt` covers release files of other projects that the scanner comes near flagging. A path must end the way it does in the release, and changing one byte changes the MD5, so a shell can't hide behind a checksum. An official release that was itself backdoored is skipped too; set `_CHECKSUMS_` to `false` for a full audit.
 * **ML model:** `ml-model.json` is downloaded like the lists, so a retrain reaches every install. A model trained for a different feature version (`ML_FEATURE_VERSION`) is refused with a warning.
 
 Downloads use verified TLS, because the blacklist deletes files. They are kept in a private cache folder until **Refresh lists** clears it; on shared hosting a cache folder that another account could write to is refused.
@@ -343,7 +337,7 @@ define('_MHR_', false);
 
 ### Reading the results
 
-* **Badges:** `CRITICAL` and `HIGH RISK` with the score, `ML +x` when the model added points, `VERIFIED` for an official release file, `BLACKLIST`, `MHR HIT`, `NOT READABLE`, `GONE` (deleted or moved during the scan), `HTACCESS`, `DUPLICATE`.
+* **Badges:** `CRITICAL` and `HIGH RISK` with the score, `ML +x` when the model added points, `BLACKLIST`, `MHR HIT`, `NOT READABLE`, `GONE` (deleted or moved during the scan), `HTACCESS`, `DUPLICATE`.
 * **Each row:** the matched needles (critical ones highlighted), then size, tokens, entropy and the score split into rules and ML. Click a path to copy it; 📋 copies the MD5 and **VT** opens it on VirusTotal.
 * **Filters and sorting** apply to every file, not only the rows drawn so far.
 * **Charts:** drag a box on the Threat Matrix or Entropy chart, or click timeline bars (Ctrl or ⌘ adds), to select files; <kbd>Esc</kbd> clears the selection.
@@ -355,8 +349,7 @@ define('_MHR_', false);
 
 1. Read the flagged file; the matched needles show where to look.
 2. Search `near:"<its path>"` to list files in the same folder or changed at the same time.
-3. Check `is:verified` files that changed recently: a release file edited in place loses its checksum and shows up again.
-4. Remove the shell, then find how it got in: an outdated plugin, an upload form, a leaked password. Scan again afterwards.
+3. Remove the shell, then find how it got in: an outdated plugin, an upload form, a leaked password. Scan again afterwards.
 
 ### Development
 
