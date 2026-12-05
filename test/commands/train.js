@@ -137,6 +137,46 @@ async function checkDir(dir, model, ctx) {
     if (args.list) flagged.forEach(x => console.log(`  ${x.d.path}  ml=${x.s.toFixed(3)}`));
 }
 
+/**
+ * The numbers every model experiment is compared on, held out unless noted:
+ * detection at fixed false-positive rates, false positives at the shipped bar
+ * (overall and on the weakest families), injected shells, where a shell ranks
+ * among the files of a release it is dropped into or injected into, and the
+ * same model's results on its own training files (a small gap and weak
+ * results there mean the model is too small, not short of data).
+ */
+function printScorecard(samples, injected, pool, finalModel, ctx) {
+    const T = constant(ctx, 'ML_THRESHOLD'), A = constant(ctx, 'ANOMALY_SCORE');
+    const mal = samples.filter(d => d.label), ben = samples.filter(d => !d.label);
+    const benScores = ben.map(d => d.cvScore).sort((a, b) => a - b);
+    const at = q => benScores[Math.min(benScores.length - 1, Math.floor(benScores.length * q))];
+    const caught = (list, t) => list.filter(d => d.cvScore >= t).length / list.length;
+    const fam = name => { const list = ben.filter(d => d.family === name); return list.length ? pct(caught(list, T) * list.length, list.length) : 'n/a'; };
+    const combined = d => ctx.rulePoints(d.ruleScore) + ctx.mlPoints(d.cvScore);
+    // Ranking among the files of each release corpus
+    const release = new Set(loadCorpora().filter(c => c.label === 'benign' && c.release).map(c => c.name));
+    const sites = new Map();
+    ben.filter(d => release.has(d.corpus)).forEach(d => { if (!sites.has(d.corpus)) sites.set(d.corpus, []); sites.get(d.corpus).push(combined(d)); });
+    sites.forEach(list => list.sort((a, b) => b - a));
+    const top = (x, list) => list.length === 0 || list[0] <= x;
+    let pairs = 0, first = 0;
+    mal.forEach(d => { const x = combined(d); sites.forEach(list => { pairs++; if (top(x, list)) first++; }); });
+    const inj = injected.filter(x => sites.has(x.host.corpus));
+    const injFirst = inj.filter(x => top(ctx.rulePoints(x.ruleScore) + ctx.mlPoints(x.cvScore), sites.get(x.host.corpus))).length;
+    // The final model on the files it was trained on
+    const sc = ml.scorerUnits(finalModel, constant(ctx, 'ML_UNIT_FLOOR'));
+    const trainedMal = pool.filter(d => d.label), trainedBen = pool.filter(d => !d.label);
+    const inSample = list => list.filter(d => sc(d) >= T).length;
+    const p = x => (100 * x).toFixed(1) + '%';
+    console.log(`\nScorecard (held out unless noted):`);
+    console.log(`  shells caught at 1% / 0.2% false positives   ${p(caught(mal, at(0.99)))} / ${p(caught(mal, at(0.998)))}`);
+    console.log(`  false positives at ml >= ${T}                  ${p(caught(ben, T))}   wordpress ${fam('wordpress')}   cacti ${fam('cacti')}`);
+    console.log(`  injected shells caught (rules + ML points)   ${pct(injected.filter(x => ctx.rulePoints(x.ruleScore) + ctx.mlPoints(x.cvScore) >= A).length, injected.length)}`);
+    console.log(`  shell is the top file of a release           dropped in ${p(first / pairs)}   injected ${p(injFirst / Math.max(1, inj.length))}`);
+    console.log(`  on its own training files, ml >= ${T}          shells ${p(inSample(trainedMal) / trainedMal.length)} (held out ${p(caught(mal, T))})` +
+        `   false positives ${p(inSample(trainedBen) / trainedBen.length)} (held out ${p(caught(ben, T))})`);
+}
+
 async function train() {
     const listed = loadCorpora();
     const corpora = listed.filter(isCheckedOut);
@@ -162,17 +202,19 @@ async function train() {
     const packed = ml.pack(samples.concat(augmented));
     const pool = mal.concat(augmented, ml.capPerCorpus(ben, opts.cap));
     const sets = Array.from({ length: opts.folds }, (_, f) => pool.filter(d => d.fold !== f).map(d => d.idx));
-    const wantFinal = args.write || args.check;
-    if (wantFinal) sets.push(pool.map(d => d.idx));
+    // The final model, on everything: written by --write, and scored on its own
+    // training files for the scorecard's capacity line
+    sets.push(pool.map(d => d.idx));
     log(`training ${sets.length} models in parallel`);
-    const models = (await ml.trainParallel(packed, sets, { buckets, epochs: opts.epochs, l2: opts.l2 })).map(ml.quantize);
+    const models = (await ml.trainParallel(packed, sets, { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden })).map(ml.quantize);
     const unitFloor = constant(ctx, 'ML_UNIT_FLOOR');
     models.slice(0, opts.folds).forEach((model, f) => {
         const score = ml.scorerUnits(model, unitFloor);
         samples.filter(d => d.fold === f).forEach(d => { d.cvScore = score(d); });
     });
-    // The fast scorer must agree with main.php's mlScore() exactly
-    samples.filter(d => d.hex).forEach(d => {
+    // The fast scorer must agree with main.php's mlScore() exactly (main.php
+    // runs a logistic regression only)
+    if (!opts.hidden) samples.filter(d => d.hex).forEach(d => {
         if (Math.abs(ml.scorer(models[0])(d.bits) - ctx.mlScore(d.hex, models[0])) > 1e-9) throw new Error('scorer mismatch on ' + d.id);
     });
     printReport(mal, ben, clusters, ctx);
@@ -183,7 +225,8 @@ async function train() {
         console.log(`wrote ${args.dump}`);
     }
 
-    const finalModel = wantFinal ? models[models.length - 1] : null;
+    const finalModel = models[models.length - 1];
+    printScorecard(samples, injected, pool, finalModel, ctx);
     for (const dir of args.check || []) await checkDir(dir, finalModel, ctx);
     if (args.write) {
         // Key order matters: main.php checks the file against a fixed pattern
@@ -210,7 +253,8 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     options: {
         folds: { type: 'string', default: '5', help: 'cross-validation folds' },
         l2: { type: 'string', default: '0.0005', help: 'L2 penalty on the weights' },
-        epochs: { type: 'string', default: '400', help: 'full-batch Adam epochs' },
+        epochs: { type: 'string', help: 'training epochs (default: 400 full-batch, or 12 mini-batch with --hidden)' },
+        hidden: { type: 'string', default: '0', help: 'hidden ReLU units (0: logistic regression, what main.php runs)' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
@@ -224,9 +268,11 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     run(parsed) {
         args = parsed;
         opts = {
-            folds: parseInt(args.folds, 10), l2: parseFloat(args.l2), epochs: parseInt(args.epochs, 10),
+            folds: parseInt(args.folds, 10), l2: parseFloat(args.l2), hidden: parseInt(args.hidden, 10),
             cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
         };
+        opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 12 : 400;
+        if (opts.hidden && args.write) { console.log('--write with --hidden: main.php can only run a logistic regression for now'); return 1; }
         buckets = phpConstant('ML_BUCKETS');
         featureVersion = phpConstant('ML_FEATURE_VERSION');
         t0 = Date.now();

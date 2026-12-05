@@ -283,6 +283,69 @@ function train({ bits, offsets, labels }, indices, { buckets, epochs, l2, lr = 0
     return { w, b };
 }
 
+/**
+ * One hidden layer: ReLU units over the binary features, a sigmoid on top.
+ * Mini-batch Adam with a class-balanced loss and L2 on the weights; only the
+ * first-layer rows a batch touches are updated (lazy Adam), since a file sets
+ * a few hundred of the buckets. Seeded, so a run is reproducible.
+ * W1 is bucket-major: W1[bit * hidden + j].
+ */
+function trainMlp({ bits, offsets, labels }, indices, { buckets, hidden: H, epochs, l2, lr = 0.003, batch = 256, seed = 1 }) {
+    let st = seed >>> 0;
+    const rand = () => { st = (st + 0x6D2B79F5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const W1 = new Float32Array(buckets * H), b1 = new Float32Array(H).fill(0.01), W2 = new Float32Array(H);
+    for (let i = 0; i < W1.length; i++) W1[i] = (rand() - 0.5) * 0.1;
+    for (let j = 0; j < H; j++) W2[j] = (rand() - 0.5) * 2 / Math.sqrt(H);
+    let b2 = 0;
+    const m1 = new Float32Array(W1.length), v1 = new Float32Array(W1.length);
+    const mb1 = new Float32Array(H), vb1 = new Float32Array(H), mW2 = new Float32Array(H), vW2 = new Float32Array(H);
+    let mb2 = 0, vb2 = 0;
+    const n = indices.length;
+    let pos = 0;
+    for (let i = 0; i < n; i++) pos += labels[indices[i]];
+    const cw = [n / (2 * (n - pos)), n / (2 * pos)];
+    const B1 = 0.9, B2 = 0.999, eps = 1e-8;
+    const order = Int32Array.from(indices), h = new Float32Array(H), gh = new Float32Array(H);
+    const g1 = new Float32Array(W1.length), touched = new Uint8Array(buckets), rows = new Int32Array(buckets);
+    const gb1 = new Float32Array(H), gW2 = new Float32Array(H);
+    let step = 0;
+    const adam = (w, m, v, k, g, c1, c2) => { m[k] = B1 * m[k] + (1 - B1) * g; v[k] = B2 * v[k] + (1 - B2) * g * g; w[k] -= lr * (m[k] / c1) / (Math.sqrt(v[k] / c2) + eps); };
+    for (let e = 0; e < epochs; e++) {
+        for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
+        for (let s0 = 0; s0 < n; s0 += batch) {
+            const s1 = Math.min(n, s0 + batch);
+            let nrows = 0, gb2 = 0;
+            gb1.fill(0); gW2.fill(0);
+            for (let s = s0; s < s1; s++) {
+                const r = order[s], lo = offsets[r], hi = offsets[r + 1], y = labels[r];
+                for (let j = 0; j < H; j++) h[j] = b1[j];
+                for (let k = lo; k < hi; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) h[j] += W1[o + j]; }
+                let z = b2;
+                for (let j = 0; j < H; j++) { if (h[j] < 0) h[j] = 0; z += W2[j] * h[j]; }
+                const err = (1 / (1 + Math.exp(-z)) - y) * cw[y] / (s1 - s0);
+                gb2 += err;
+                for (let j = 0; j < H; j++) { gW2[j] += err * h[j]; gh[j] = h[j] > 0 ? err * W2[j] : 0; gb1[j] += gh[j]; }
+                for (let k = lo; k < hi; k++) {
+                    const bit = bits[k], o = bit * H;
+                    if (!touched[bit]) { touched[bit] = 1; rows[nrows++] = bit; }
+                    for (let j = 0; j < H; j++) g1[o + j] += gh[j];
+                }
+            }
+            step++;
+            const c1 = 1 - Math.pow(B1, step), c2 = 1 - Math.pow(B2, step);
+            for (let q = 0; q < nrows; q++) {
+                const o = rows[q] * H;
+                for (let j = 0; j < H; j++) { adam(W1, m1, v1, o + j, g1[o + j] + l2 * W1[o + j], c1, c2); g1[o + j] = 0; }
+                touched[rows[q]] = 0;
+            }
+            for (let j = 0; j < H; j++) { adam(b1, mb1, vb1, j, gb1[j], c1, c2); adam(W2, mW2, vW2, j, gW2[j] + l2 * W2[j], c1, c2); }
+            mb2 = B1 * mb2 + (1 - B1) * gb2; vb2 = B2 * vb2 + (1 - B2) * gb2 * gb2;
+            b2 -= lr * (mb2 / c1) / (Math.sqrt(vb2 / c2) + eps);
+        }
+    }
+    return { hidden: H, W1, b1, W2, b2 };
+}
+
 /** Train one model per index list, each in its own worker thread, all at once */
 function trainParallel(packed, indexLists, opts) {
     return Promise.all(indexLists.map(indices => new Promise((resolve, reject) => {
@@ -295,12 +358,25 @@ function trainParallel(packed, indexLists, opts) {
     })));
 }
 if (!isMainThread && workerData && workerData.packed) {
-    const model = train(workerData.packed, workerData.indices, workerData.opts);
-    parentPort.postMessage(model, [model.w.buffer]);
+    const o = workerData.opts;
+    if (o.hidden > 0) parentPort.postMessage(trainMlp(workerData.packed, workerData.indices, o));
+    else { const model = train(workerData.packed, workerData.indices, o); parentPort.postMessage(model, [model.w.buffer]); }
 }
 
-/** int8 weights as hex (two's complement) plus scale and bias: what ml-model.json holds */
+/**
+ * int8 weights as hex (two's complement) plus scale and bias: what ml-model.json
+ * holds. A hidden-layer model keeps its first layer as int8 with one scale per
+ * hidden unit, and the small rest (biases, output weights) as numbers.
+ */
 function quantize(model) {
+    if (model.hidden) {
+        const H = model.hidden, n = model.W1.length / H, scales = new Array(H).fill(0), q = new Int8Array(model.W1.length);
+        for (let i = 0; i < model.W1.length; i++) scales[i % H] = Math.max(scales[i % H], Math.abs(model.W1[i]));
+        for (let j = 0; j < H; j++) scales[j] = +((scales[j] / 127) || 1).toPrecision(6);
+        for (let i = 0; i < model.W1.length; i++) q[i] = Math.round(model.W1[i] / scales[i % H]);
+        const round = a => Array.from(a, x => +x.toPrecision(6));
+        return { hidden: H, buckets: n, scales, w1: q, b1: round(model.b1), w2: round(model.W2), b2: +model.b2.toPrecision(6) };
+    }
     let max = 0;
     for (const x of model.w) max = Math.max(max, Math.abs(x));
     const scale = max / 127 || 1;
@@ -311,6 +387,16 @@ function quantize(model) {
 
 /** main.php's mlScore() arithmetic on decoded bits (test/run unit checks they agree) */
 function scorer(model) {
+    if (model.hidden) {
+        const H = model.hidden, h = new Float64Array(H), acc = new Int32Array(H);
+        return bits => {
+            acc.fill(0);
+            for (let k = 0; k < bits.length; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) acc[j] += model.w1[o + j]; }
+            let z = model.b2;
+            for (let j = 0; j < H; j++) { h[j] = model.b1[j] + acc[j] * model.scales[j]; if (h[j] > 0) z += model.w2[j] * h[j]; }
+            return 1 / (1 + Math.exp(-z));
+        };
+    }
     const w = new Int8Array(model.weights.length / 2);
     for (let i = 0; i < w.length; i++) w[i] = parseInt(model.weights.substr(i * 2, 2), 16);
     return bits => { let s = 0; for (let k = 0; k < bits.length; k++) s += w[bits[k]]; return 1 / (1 + Math.exp(-(model.bias + s * model.scale))); };
@@ -333,5 +419,5 @@ function scorerUnits(model, floor) {
 
 module.exports = {
     CACHE_DIR, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    pack, train, trainParallel, quantize, scorer, scorerUnits,
+    pack, train, trainMlp, trainParallel, quantize, scorer, scorerUnits,
 };

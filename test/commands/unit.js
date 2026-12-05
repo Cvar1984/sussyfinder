@@ -98,6 +98,24 @@ function jsTests() {
         assert(s.every(d => (score(d.bits) >= 0.5) === (d.label === 1)), 'not separated');
     });
 
+    test('a hidden layer learns what logistic regression can\'t (XOR of two features); quantized, in workers, reproducibly', async () => {
+        // label 1 when exactly one of buckets 1 and 2 is set; bucket 9 is noise
+        const s = [];
+        for (let i = 0; i < 400; i++) {
+            const a = i % 2, b = (i >> 1) % 2, bits = [a ? 1 : 0, b ? 2 : 0, i % 3 ? 9 : 0].filter(Boolean);
+            s.push({ label: a ^ b, md5: sha1('x' + i), bits: Uint16Array.from(bits) });
+        }
+        const packed = ml.pack(s), idx = s.map(d => d.idx);
+        const right = (model) => { const sc = ml.scorer(ml.quantize(model)); return s.filter(d => (sc(d.bits) >= 0.5) === (d.label === 1)).length / s.length; };
+        const lr = right(ml.train(packed, idx, { buckets: 16, epochs: 300, l2: 0.0005 }));
+        const opts = { buckets: 16, hidden: 8, epochs: 60, l2: 0.0001, lr: 0.02, batch: 32 };
+        const local = ml.trainMlp(packed, idx, opts);
+        const [worker] = await ml.trainParallel(packed, [idx], opts);
+        assert(lr <= 0.76, 'logistic regression should not solve XOR: ' + lr);
+        assert(right(local) === 1, 'hidden layer accuracy ' + right(local));
+        assert(local.W1.every((x, i) => x === worker.W1[i]) && local.b2 === worker.b2, 'worker weights differ');
+    });
+
     test('.gitmodules: samples labelled by folder, benchmark set present', () => {
         const corpora = loadCorpora();
         assert(corpora.some(c => c.label === 'shell') && corpora.some(c => c.label === 'benign'), 'both labels');
