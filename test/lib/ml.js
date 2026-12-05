@@ -1,8 +1,9 @@
 // The ML pipeline as plain functions, used by `test/run train` and tested by
 // `test/run unit`: feature extraction with a per-corpus cache, sample
 // building (labels, de-duplication), shell clustering, stable folds and caps,
-// logistic-regression training on packed features (in worker threads), int8
-// quantization and the scorer that mirrors main.php's mlScore().
+// hidden-layer (and, for comparison, logistic-regression) training on packed
+// features in worker threads, int8 quantization and the scorer that mirrors
+// main.php's mlScore().
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -363,42 +364,45 @@ if (!isMainThread && workerData && workerData.packed) {
     else { const model = train(workerData.packed, workerData.indices, o); parentPort.postMessage(model, [model.w.buffer]); }
 }
 
+/** int8 values as hex, two's complement */
+const toHex = q => Array.from(q, x => ((x + 256) % 256).toString(16).padStart(2, '0')).join('');
+const fromHex = hex => { const w = new Int8Array(hex.length / 2); for (let i = 0; i < w.length; i++) w[i] = parseInt(hex.substr(i * 2, 2), 16); return w; };
+
 /**
- * int8 weights as hex (two's complement) plus scale and bias: what ml-model.json
- * holds. A hidden-layer model keeps its first layer as int8 with one scale per
- * hidden unit, and the small rest (biases, output weights) as numbers.
+ * Weights as ml-model.json holds them. A hidden-layer model (what main.php
+ * runs) keeps its first layer as int8 hex, bucket-major, with one scale per
+ * hidden unit, and the small rest (biases, output weights) as numbers. A
+ * logistic regression (--hidden 0, for comparison only) is int8 hex plus
+ * one scale and a bias.
  */
 function quantize(model) {
+    const round = a => Array.from(a, x => +x.toPrecision(6));
     if (model.hidden) {
-        const H = model.hidden, n = model.W1.length / H, scales = new Array(H).fill(0), q = new Int8Array(model.W1.length);
+        const H = model.hidden, scales = new Array(H).fill(0), q = new Int8Array(model.W1.length);
         for (let i = 0; i < model.W1.length; i++) scales[i % H] = Math.max(scales[i % H], Math.abs(model.W1[i]));
         for (let j = 0; j < H; j++) scales[j] = +((scales[j] / 127) || 1).toPrecision(6);
         for (let i = 0; i < model.W1.length; i++) q[i] = Math.round(model.W1[i] / scales[i % H]);
-        const round = a => Array.from(a, x => +x.toPrecision(6));
-        return { hidden: H, buckets: n, scales, w1: q, b1: round(model.b1), w2: round(model.W2), b2: +model.b2.toPrecision(6) };
+        return { hidden: H, scales, b1: round(model.b1), w2: round(model.W2), b2: +model.b2.toPrecision(6), weights: toHex(q) };
     }
     let max = 0;
     for (const x of model.w) max = Math.max(max, Math.abs(x));
     const scale = max / 127 || 1;
-    let hex = '';
-    for (const x of model.w) hex += ((Math.round(x / scale) + 256) % 256).toString(16).padStart(2, '0');
-    return { scale: +scale.toPrecision(6), bias: +model.b.toPrecision(6), weights: hex };
+    return { scale: +scale.toPrecision(6), bias: +model.b.toPrecision(6), weights: toHex(Array.from(model.w, x => Math.round(x / scale))) };
 }
 
 /** main.php's mlScore() arithmetic on decoded bits (test/run unit checks they agree) */
 function scorer(model) {
+    const w = fromHex(model.weights);
     if (model.hidden) {
-        const H = model.hidden, h = new Float64Array(H), acc = new Int32Array(H);
+        const H = model.hidden, acc = new Int32Array(H);
         return bits => {
             acc.fill(0);
-            for (let k = 0; k < bits.length; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) acc[j] += model.w1[o + j]; }
+            for (let k = 0; k < bits.length; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) acc[j] += w[o + j]; }
             let z = model.b2;
-            for (let j = 0; j < H; j++) { h[j] = model.b1[j] + acc[j] * model.scales[j]; if (h[j] > 0) z += model.w2[j] * h[j]; }
+            for (let j = 0; j < H; j++) { const h = model.b1[j] + acc[j] * model.scales[j]; if (h > 0) z += model.w2[j] * h; }
             return 1 / (1 + Math.exp(-z));
         };
     }
-    const w = new Int8Array(model.weights.length / 2);
-    for (let i = 0; i < w.length; i++) w[i] = parseInt(model.weights.substr(i * 2, 2), 16);
     return bits => { let s = 0; for (let k = 0; k < bits.length; k++) s += w[bits[k]]; return 1 / (1 + Math.exp(-(model.bias + s * model.scale))); };
 }
 

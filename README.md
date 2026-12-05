@@ -111,11 +111,13 @@ $$
 
 ### ML score
 
-`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a logistic regression over the set bits:
+`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a small neural network over the set bits: one hidden layer of ReLU units $h_j$, whose first-layer weights $w_{ij}$ are stored as int8 with one scale $s_j$ per unit, and a sigmoid output:
 
 $$
-P = \sigma\left(b_0 + s \sum_{i \in \mathrm{bits}} w_i\right), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}
+h_j = \max\left(0,\ b_j + s_j \sum_{i \in \mathrm{bits}} w_{ij}\right), \qquad P = \sigma\left(b_0 + \sum_j v_j h_j\right), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}
 $$
+
+A hidden layer lets features count together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express.
 
 A shell injected into a large legitimate file is diluted by the code around it, so each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
 
@@ -194,7 +196,7 @@ Press <kbd>/</kbd> to search and <kbd>Esc</kbd> to clear; the **?** button lists
 
 * **Whitelist:** known-good MD5s, skipped. **Blacklist:** known-bad MD5s, deleted. Both come from this repository; contributions to the blacklist should include the file.
 * **Vendor checksums:** a file identical to an official release file is skipped like a whitelisted one, unless the blacklist names it. WordPress core and wordpress.org plugin checksums come from WordPress's APIs; `checksums.txt` covers release files of other projects that the scanner comes near flagging. A path must end the way it does in the release, and changing one byte changes the MD5, so a shell can't hide behind a checksum. An official release that was itself backdoored is skipped too; set `_CHECKSUMS_` to `false` for a full audit.
-* **ML model:** `ml-model.json` is downloaded like the lists, so a retrain reaches every install. A model trained for a different feature version (`ML_FEATURE_VERSION`) is refused with a warning.
+* **ML model:** `ml-model.json` is downloaded like the lists, so a retrain reaches every install. A model trained for a different feature version (`ML_FEATURE_VERSION`), or in a format an older `main.php` doesn't read, is refused with a warning and ML scoring is off until `main.php` is updated.
 
 Downloads use verified TLS, because the blacklist deletes files. They are kept in a private cache folder until **Refresh lists** clears it; on shared hosting a cache folder that another account could write to is refused.
 

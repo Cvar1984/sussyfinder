@@ -6,13 +6,14 @@
 //    training, quantization) and their agreement with main.php's mlScore(),
 //    the scoring block's threshold handling, and the corpus list.
 const { execAsync } = require('../lib/php');
-const { ROOT } = require('../lib/paths');
+const { ROOT, MODEL } = require('../lib/paths');
 const { isRunnable, loadCorpora } = require('../lib/corpora');
-const { loadScoring, constant } = require('../lib/scanner');
+const { loadScoring, constant, phpConstant } = require('../lib/scanner');
 const { sha1, groupBy } = require('../lib/util');
 const { tempDir } = require('../lib/cleanup');
 const ml = require('../lib/ml');
 const selfcheck = require('../lib/selfcheck');
+const fs = require('fs');
 const path = require('path');
 
 // --- JS unit tests ---
@@ -34,26 +35,42 @@ function jsTests() {
         assert(JSON.stringify([...ml.decodeBits(hex.toUpperCase())]) === JSON.stringify(want), 'uppercase');
     });
 
+    // A quantized hidden-layer model with fixed pseudo-random weights, the shape main.php runs
+    const fakeModel = () => {
+        const H = 16, W1 = Float32Array.from({ length: 2048 * H }, (_, i) => Math.sin(i * 12.9898) * 0.2);
+        return ml.quantize({ hidden: H, W1, b1: Array.from({ length: H }, (_, j) => Math.cos(j) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1) * 1.2), b2: -0.4 });
+    };
+    const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13) % 16).toString(16); return h; };
+
     test("quantized model: trainer's scorer equals main.php's mlScore()", () => {
         const ctx = loadScoring({ weights: {} });
-        const w = Float64Array.from({ length: 2048 }, (_, i) => Math.sin(i * 12.9898) * 1.5);
-        const model = ml.quantize({ w, b: 0.3 });
-        const score = ml.scorer(model);
+        const model = fakeModel(), score = ml.scorer(model);
+        const seen = new Set();
         for (let t = 0; t < 50; t++) {
-            let hex = ''; for (let i = 0; i < 512; i++) hex += ((i * 7 + t * 13) % 16).toString(16);
-            const a = score(ml.decodeBits(hex)), b = ctx.mlScore(hex, model);
+            const hex = hexOf(t), a = score(ml.decodeBits(hex)), b = ctx.mlScore(hex, model);
             assert(Math.abs(a - b) < 1e-12, `sample ${t}: ${a} vs ${b}`);
+            seen.add(a.toFixed(3));
         }
+        assert(seen.size > 10, 'the fake model should give varied scores');
+        assert(ctx.mlScore(hexOf(1).slice(0, 256), model) === null, 'a bitmap of another size is not scored');
+    });
+
+    test('ml-model.json in the file format main.php reads, and the scores it gives', () => {
+        const file = JSON.parse(fs.readFileSync(MODEL, 'utf8'));
+        assert(Object.keys(file).join() === 'features,buckets,hidden,scales,b1,w2,b2,weights', 'key order');
+        assert(file.buckets === phpConstant('ML_BUCKETS') && file.features === phpConstant('ML_FEATURE_VERSION'), 'feature version / buckets');
+        assert(file.weights.length === 2 * file.buckets * file.hidden, 'weights length');
+        const ctx = loadScoring({ weights: {} }), score = ml.scorer(file);
+        for (let t = 0; t < 20; t++) assert(Math.abs(score(ml.decodeBits(hexOf(t))) - ctx.mlScore(hexOf(t), file)) < 1e-12, 'sample ' + t);
     });
 
     test("trainer's scorerUnits equals main.php's mlScoreUnits() (per-unit max)", () => {
-        const w = Float64Array.from({ length: 2048 }, (_, i) => Math.sin(i * 12.9898) * 1.5);
-        const model = ml.quantize({ w, b: 0.3 });
+        const model = fakeModel();
         const ctx = loadScoring({ weights: {}, model });
         const floor = constant(ctx, 'ML_UNIT_FLOOR');
         const mlScoreUnits = constant(ctx, 'mlScoreUnits');
         const score = ml.scorerUnits(model, floor);
-        const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13) % 16).toString(16); return h; };
+        let raised = 0;
         for (let t = 0; t < 30; t++) {
             const whole = hexOf(t);
             const units = t % 4 === 0 ? [] : [hexOf(t + 100), hexOf(t + 200), hexOf(t + 300)];
@@ -61,7 +78,9 @@ function jsTests() {
             const a = score({ bits: ml.decodeBits(whole), unitBits: units.map(ml.decodeBits) });
             const b = mlScoreUnits(d);
             assert(Math.abs(a - b) < 1e-12, `sample ${t}: ${a} vs ${b}`);
+            if (a > score({ bits: ml.decodeBits(whole) })) raised++;
         }
+        assert(raised > 0, 'no unit raised a score: the test checks nothing');
     });
 
     const fakeSamples = () => {
@@ -143,8 +162,7 @@ function jsTests() {
     });
 
     test('withMlScore: the ML score worked out once, the bitmaps dropped, the same threat score', () => {
-        const w = Float64Array.from({ length: 2048 }, (_, i) => Math.sin(i * 12.9898) * 1.5);
-        const ctx = loadScoring({ model: ml.quantize({ w, b: 0.3 }) });
+        const ctx = loadScoring({ model: fakeModel() });
         let hex = ''; for (let i = 0; i < 512; i++) hex += ((i * 5 + 3) % 16).toString(16);
         const raw = { path: 'a.php', size: 900, mtime: 1e9, ctime: 1e9, owner: 1, entropy: 5, total_tokens: 80, matched_tokens: ['eval'],
             ml_features: hex, ml_units: [hex.split('').reverse().join('')], is_htaccess: false, is_unreadable: false, is_blacklisted: false, duplicate_of: false, md5: 'x' };

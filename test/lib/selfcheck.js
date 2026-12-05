@@ -120,6 +120,8 @@ function buildModels(work) {
         'shipped.json': [good, true],
         'other-version.json': [good.replace(/"features":\d+/, '"features":999'), false],
         'injection.json': [good.replace('"weights":"', '"weights":"</script><script>alert(1)</script>'), false],
+        'wrong-size.json': [good.replace(/"hidden":\d+/, '"hidden":3'), false],
+        'old-format.json': ['{"features":2,"buckets":2048,"scale":0.01,"bias":-0.1,"weights":"' + '00'.repeat(2048) + '"}', false],
         'truncated.json': [good.slice(0, 200), false],
         'not-json.json': ['404: Not Found', false],
     };

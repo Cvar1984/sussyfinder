@@ -245,7 +245,7 @@ async function testSearch() {
     await same('ext:php -is:critical -token:eval', `d => /\\.php$/i.test(d.path) && !isCritical(d) && !(${has})(d)`);
     await same('token:eval OR token:system', 'd => (d.matched_tokens || []).some(t => /eval|system/i.test(t))');
     await same('score:>=15', 'd => d.threatScore >= 15');
-    await same('score:8..15 size:>2k', 'd => d.threatScore >= 8 && d.threatScore < 15 && d.size > 2048');
+    await same('score:8..15 size:>2k', 'd => d.threatScore >= 8 && d.threatScore <= 15 && d.size > 2048');
     await same('/\\/wp-[a-z]+\\.php$/', 'd => /\\/wp-[a-z]+\\.php$/i.test(d.path) || (d.matched_tokens || []).some(t => /\\/wp-[a-z]+\\.php$/i.test(t))');
     await same('name:/^class-/ ext:php', 'd => /^class-/i.test(d.path.split("/").pop()) && /\\.php$/i.test(d.path)');
     await same('"alert(1)"', 'd => d.path.includes("alert(1)")');

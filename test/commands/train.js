@@ -1,7 +1,7 @@
-// `test/run train`: trains the client-side ML model (logistic regression over
+// `test/run train`: trains the client-side ML model (one hidden ReLU layer over
 // main.php's hashed token features, see mlFeatures()) on the sample submodules
 // under test/corpora/, reports cross-validated detection/false-positive rates,
-// and with --write stores the int8-quantized weights in ml-model.json, which
+// and with --write stores the quantized weights in ml-model.json, which
 // main.php downloads. The pipeline itself is in lib/ml.js.
 //
 // What keeps the numbers honest:
@@ -213,8 +213,8 @@ async function train() {
         samples.filter(d => d.fold === f).forEach(d => { d.cvScore = score(d); });
     });
     // The fast scorer must agree with main.php's mlScore() exactly (main.php
-    // runs a logistic regression only)
-    if (!opts.hidden) samples.filter(d => d.hex).forEach(d => {
+    // runs a hidden-layer model only)
+    if (opts.hidden) samples.filter(d => d.hex).forEach(d => {
         if (Math.abs(ml.scorer(models[0])(d.bits) - ctx.mlScore(d.hex, models[0])) > 1e-9) throw new Error('scorer mismatch on ' + d.id);
     });
     printReport(mal, ben, clusters, ctx);
@@ -230,9 +230,10 @@ async function train() {
     for (const dir of args.check || []) await checkDir(dir, finalModel, ctx);
     if (args.write) {
         // Key order matters: main.php checks the file against a fixed pattern
-        const file = { features: featureVersion, buckets, scale: finalModel.scale, bias: finalModel.bias, weights: finalModel.weights };
+        const m = finalModel;
+        const file = { features: featureVersion, buckets, hidden: m.hidden, scales: m.scales, b1: m.b1, w2: m.w2, b2: m.b2, weights: m.weights };
         fs.writeFileSync(MODEL, JSON.stringify(file) + '\n');
-        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} int8 weights, trained on ${pool.length} files)`);
+        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} buckets x ${m.hidden} hidden units, trained on ${pool.length} files, seed ${opts.seed})`);
     }
     return 0;
 }
@@ -252,10 +253,10 @@ Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures() or
 ML_BUCKETS changes, so older installs refuse the new model.`,
     options: {
         folds: { type: 'string', default: '5', help: 'cross-validation folds' },
-        l2: { type: 'string', default: '0.0005', help: 'L2 penalty on the weights' },
-        epochs: { type: 'string', help: 'training epochs (default: 400 full-batch, or 12 mini-batch with --hidden)' },
-        hidden: { type: 'string', default: '0', help: 'hidden ReLU units (0: logistic regression, what main.php runs)' },
-        seed: { type: 'string', default: '1', help: 'random seed of a --hidden model (initial weights, batch order)' },
+        l2: { type: 'string', help: 'L2 penalty on the weights (default: 0.0001, or 0.0005 with --hidden 0)' },
+        epochs: { type: 'string', help: 'training epochs (default: 30 mini-batch, or 400 full-batch with --hidden 0)' },
+        hidden: { type: 'string', default: '16', help: 'hidden ReLU units (0: logistic regression, for comparison; main.php runs a hidden layer)' },
+        seed: { type: 'string', default: '1', help: 'random seed of a hidden-layer model (initial weights, batch order)' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
@@ -269,11 +270,12 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     run(parsed) {
         args = parsed;
         opts = {
-            folds: parseInt(args.folds, 10), l2: parseFloat(args.l2), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10),
+            folds: parseInt(args.folds, 10), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10),
             cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
         };
-        opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 12 : 400;
-        if (opts.hidden && args.write) { console.log('--write with --hidden: main.php can only run a logistic regression for now'); return 1; }
+        opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 30 : 400;
+        opts.l2 = args.l2 ? parseFloat(args.l2) : opts.hidden ? 0.0001 : 0.0005;
+        if (!opts.hidden && args.write) { console.log('--write needs a hidden layer: main.php runs no logistic regression'); return 1; }
         buckets = phpConstant('ML_BUCKETS');
         featureVersion = phpConstant('ML_FEATURE_VERSION');
         t0 = Date.now();

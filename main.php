@@ -2097,12 +2097,21 @@ function checksumVerified($filePath, $md5)
 function mlModelJson($url)
 {
     $json = trim((string) fetchText($url));
-    if (!preg_match('/^\{"features":(\d+),"buckets":(\d+),"scale":-?[0-9.]+(e[-+]?\d+)?,"bias":-?[0-9.]+(e[-+]?\d+)?,"weights":"([0-9a-f]+)"\}$/', $json, $m)) {
-        trigger_error('ML model unavailable or malformed (' . $url . '); ML scoring is off for this scan', E_USER_WARNING);
+    $num = '-?[0-9.]+(?:e[-+]?\d+)?';
+    $list = '\[(' . $num . '(?:,' . $num . ')*)\]';
+    if (!preg_match('/^\{"features":(\d+),"buckets":(\d+),"hidden":(\d+),"scales":' . $list . ',"b1":' . $list . ',"w2":' . $list .
+        ',"b2":' . $num . ',"weights":"([0-9a-f]+)"\}$/', $json, $m)) {
+        trigger_error('ML model unavailable or malformed (' . $url . '); ML scoring is off for this scan, or update main.php if the model is newer', E_USER_WARNING);
         return 'null';
     }
-    if ($m[1] != ML_FEATURE_VERSION || $m[2] != ML_BUCKETS || strlen($m[5]) != 2 * ML_BUCKETS) {
+    if ($m[1] != ML_FEATURE_VERSION || $m[2] != ML_BUCKETS) {
         trigger_error('ML model was trained for feature version ' . $m[1] . ' / ' . $m[2] . ' buckets, this main.php uses ' . ML_FEATURE_VERSION . ' / ' . ML_BUCKETS . '; update main.php. ML scoring is off for this scan', E_USER_WARNING);
+        return 'null';
+    }
+    $hidden = (int) $m[3];
+    if ($hidden < 1 || $hidden > 256 || strlen($m[7]) != 2 * ML_BUCKETS * $hidden
+        || substr_count($m[4], ',') + 1 != $hidden || substr_count($m[5], ',') + 1 != $hidden || substr_count($m[6], ',') + 1 != $hidden) {
+        trigger_error('ML model is malformed (' . $url . '); ML scoring is off for this scan', E_USER_WARNING);
         return 'null';
     }
     return $json;
@@ -3053,8 +3062,9 @@ if (isset($_POST['ajax_action'])) {
                 return Math.round(score * 100) / 100;
             }
 
-            // Tiny ML model: logistic regression over the hashed token features
-            // from mlFeatures() in PHP (one bit per bucket), int8 weights as hex.
+            // Small ML model over the hashed token features from mlFeatures() in
+            // PHP (one bit per bucket): one hidden layer of ReLU units, int8
+            // first-layer weights as hex with one scale per unit, a sigmoid on top.
             // Trained and cross-validated by test/run train --write, which
             // writes ml-model.json; the server embeds it in the page as ML_MODEL
             // (null when unavailable or disabled).
@@ -3128,6 +3138,8 @@ if (isset($_POST['ajax_action'])) {
             function mlScore(hex, model) {
                 model = model || (typeof ML_MODEL !== 'undefined' ? ML_MODEL : null);
                 if (!hex || !model || !model.weights) return null;
+                const H = model.hidden;
+                // First-layer weights, bucket-major: w[bucket * H + unit]
                 let w = _mlWeightCache.get(model.weights);
                 if (!w) {
                     w = new Int8Array(model.weights.length / 2);
@@ -3136,17 +3148,25 @@ if (isset($_POST['ajax_action'])) {
                     _mlWeightCache.set(model.weights, w);
                 }
                 // A bitmap from a different ML_BUCKETS than the model was trained with
-                if (hex.length * 4 !== w.length) return null;
-                let sum = 0;
+                if (hex.length * 4 * H !== w.length) return null;
+                const acc = new Int32Array(H);
+                const add = function (bit) {
+                    for (let j = 0, o = bit * H; j < H; j++) acc[j] += w[o + j];
+                };
                 for (let i = 0, k = 0; i < hex.length; i++, k += 4) {
                     const nibble = _mlNibble[hex.charCodeAt(i) & 127];
                     if (nibble === 0) continue;
-                    if (nibble & 1) sum += w[k];
-                    if (nibble & 2) sum += w[k + 1];
-                    if (nibble & 4) sum += w[k + 2];
-                    if (nibble & 8) sum += w[k + 3];
+                    if (nibble & 1) add(k);
+                    if (nibble & 2) add(k + 1);
+                    if (nibble & 4) add(k + 2);
+                    if (nibble & 8) add(k + 3);
                 }
-                return 1 / (1 + Math.exp(-(model.bias + sum * model.scale)));
+                let z = model.b2;
+                for (let j = 0; j < H; j++) {
+                    const h = model.b1[j] + acc[j] * model.scales[j];
+                    if (h > 0) z += model.w2[j] * h;
+                }
+                return 1 / (1 + Math.exp(-z));
             }
 
             /**
