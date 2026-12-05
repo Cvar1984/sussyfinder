@@ -126,12 +126,11 @@ $$
 $P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$), and on:
 
 $$
-\mathrm{points}(P) =
-\begin{cases}
+\mathrm{points}(P) = \left\lbrace \begin{array}{ll}
 0 & P \le p_0 \\
-A \dfrac{P - p_0}{p_1 - p_0} & p_0 < P < p_1 \\
-A + (C - A) \dfrac{P - p_1}{p_2 - p_1} & P \ge p_1
-\end{cases}
+A \displaystyle\frac{P - p_0}{p_1 - p_0} & p_0 < P < p_1 \\
+A + (C - A) \displaystyle\frac{P - p_1}{p_2 - p_1} & P \ge p_1
+\end{array} \right.
 $$
 
 The model can only add points, never remove them. The thresholds favour recall: a missed shell costs more than a false positive.
@@ -163,15 +162,15 @@ Plain source stays below `HIGH_ENTROPY`; packed or encoded payloads go above it.
 A file is compared with the rest of the site through robust Z-scores, built on the median $\tilde{x}$ so the outliers being hunted can't drag the baseline toward themselves:
 
 $$
-Z = \frac{x - \tilde{x}}{s}, \qquad s = 1.4826 \cdot \operatorname{median}_i \lvert x_i - \tilde{x} \rvert
+Z = \frac{x - \tilde{x}}{s}, \qquad s = 1.4826 \cdot \mathrm{median}\left( \left| x_i - \tilde{x} \right| \right)
 $$
 
-When more than half the values are equal, $s = 1.2533 \cdot \operatorname{mean}_i \lvert x_i - \tilde{x} \rvert$ instead. Z-scores are computed for size, modification time, tokens, suspicious-token count, entropy and the gap between ctime and mtime: an attacker can backdate mtime with `touch` but not ctime.
+When more than half the values are equal, $s = 1.2533 \cdot \frac{1}{n} \sum_i \left| x_i - \tilde{x} \right|$ instead. Z-scores are computed for size, modification time, tokens, suspicious-token count, entropy and the gap between ctime and mtime: an attacker can backdate mtime with `touch` but not ctime.
 
 ### Anomaly
 
 $$
-\mathrm{anomaly} = \left(S \ge A\right) \lor \left(Z_{\mathrm{entropy}} > T\right) \lor \left(\lvert Z_{\mathrm{mtime}} \rvert > T\right) \lor \left(\lvert Z_{\mathrm{gap}} \rvert > T\right) \lor \mathrm{rare\ owner}
+\mathrm{anomaly} = \left(S \ge A\right) \lor \left(Z_{\mathrm{entropy}} > T\right) \lor \left(\left| Z_{\mathrm{mtime}} \right| > T\right) \lor \left(\left| Z_{\mathrm{gap}} \right| > T\right) \lor \mathrm{rare~owner}
 $$
 
 $T$ is the **Z-threshold** in the page (default `Z_THRESHOLD`). A rare owner owns only a small share of the site's files, such as the web server user among files deployed over FTP. Blacklisted, MHR-flagged and unreadable files are always anomalies; verified files skip the statistical tests. Critical means $S \ge C$.
