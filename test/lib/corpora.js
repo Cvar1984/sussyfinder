@@ -3,11 +3,14 @@
 //
 // Extra .gitmodules keys, which git ignores: "family" (corpora held out
 // together in cross-validation), "subdir" (the part of the repository holding
-// samples) and "benchmark" (part of the quick benchmark set).
+// samples), "exclude" (comma-separated folders under it that aren't samples of
+// that label, such as a backdoor collection inside a "benign" dataset) and
+// "benchmark" (part of the quick benchmark set).
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { ROOT, CORPORA, MAX_BUFFER } = require('./paths');
+const { parseRows } = require('./php');
 
 function loadCorpora() {
     const subs = new Map();
@@ -27,6 +30,7 @@ function loadCorpora() {
         corpora.push({
             name: m[2], path: s.path, label: m[1] === 'positive' ? 'shell' : 'benign',
             family: s.family || m[2], subdir: s.subdir || '', dir: path.join(ROOT, s.path, s.subdir || ''),
+            exclude: (s.exclude || '').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(Boolean),
             commit: pinned.get(s.path), benchmark: s.benchmark === 'true',
         });
     }
@@ -80,4 +84,10 @@ const isShellSample = row => isRunnable(row) && !notShells().has(row.md5);
 /** Timestamps say when a corpus was copied, not anything about the file: score on content only */
 const contentOnly = rows => { rows.forEach(d => { d.mtime = 0; d.ctime = 0; }); return rows; };
 
-module.exports = { loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly };
+/** A corpus's extracted rows (its cache file), minus its "exclude" folders, timestamps zeroed */
+function corpusRows(c, cacheFile) {
+    const rows = parseRows(fs.readFileSync(cacheFile, 'utf8'));
+    return contentOnly(c.exclude.length ? rows.filter(d => !c.exclude.some(x => d.path.startsWith(x + '/'))) : rows);
+}
+
+module.exports = { loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly, corpusRows };

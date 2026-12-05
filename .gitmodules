@@ -1107,3 +1107,4 @@
 	family = 4shen-webshell-benign
 	subdir = dataset/benign
 	shallow = true
+	exclude = bartblaze/PHP-backdoors-master, ethicalhack3r/DVWA-master, s4n7h0/xvwa-master

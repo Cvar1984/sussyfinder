@@ -11,7 +11,7 @@ const { MAIN, PHP_JOBS, ROW_CACHE: CACHE_DIR } = require('./paths');
 const { phpJob, runResumable, execAsync, parseRows } = require('./php');
 const { isHost, pairUp, runInjection } = require('./inject');
 const { tempDir } = require('./cleanup');
-const { isRunnable, notShells, contentOnly } = require('./corpora');
+const { isRunnable, notShells, corpusRows } = require('./corpora');
 const { constant, extractorSource } = require('./scanner');
 const { sha1, groupBy } = require('./util');
 
@@ -96,7 +96,7 @@ function buildSamples(corpora, ctx, { keepHex = 500 } = {}) {
     const all = [];
     const dropped = { htaccess: 0, notCode: 0, notShells: 0, conflicts: 0 };
     for (const c of corpora) {
-        const raw = contentOnly(parseRows(fs.readFileSync(c.cache, 'utf8')));
+        const raw = corpusRows(c, c.cache);
         const scored = ctx.analyzeData(raw.map(ctx.withMlScore), constant(ctx, 'Z_THRESHOLD'));
         raw.forEach((d, i) => {
             if (!d.ml_features) return;

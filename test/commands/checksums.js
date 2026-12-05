@@ -11,8 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ROOT } = require('../lib/paths');
-const { parseRows } = require('../lib/php');
-const { loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
+const { loadCorpora, isCheckedOut, corpusRows } = require('../lib/corpora');
 const { loadScoring, constant, readModel } = require('../lib/scanner');
 const ml = require('../lib/ml');
 
@@ -27,7 +26,7 @@ async function build(minScore) {
     const listed = new Map(); // "md5 path" => line
     let benign = 0;
     for (const c of corpora) {
-        const rows = contentOnly(parseRows(fs.readFileSync(await ml.extractCorpus(c, key), 'utf8')));
+        const rows = corpusRows(c, await ml.extractCorpus(c, key));
         if (c.label === 'shell') {
             rows.forEach(r => shellMd5.add(r.md5));
             continue;
