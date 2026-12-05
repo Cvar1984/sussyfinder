@@ -2,210 +2,379 @@
 
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square)](https://makeapullrequest.com)
 
-A single PHP file that scans a web host for webshells and other malicious PHP. It combines token and structure rules, a small ML model, robust statistics (entropy, median/MAD Z-scores) and MD5 lists, and runs on anything from PHP 4.3 to the latest PHP, including cheap shared hosting.
+SussyFinder finds webshells and other malicious PHP on a web server. It is one PHP file: drop it on the host, open it in a browser, point it at a directory. The server reads and tokenizes every PHP-like file; the browser scores each one with weighted rules, a small ML model and statistics over the whole site, then lists the suspicious files first.
 
-> **⚠️ Use with caution:** files on the blacklist are deleted when found. Review flagged files before acting on them.
+**Keep an eye on:**
 
-## Features
+* **It deletes files.** A file whose MD5 is on the blacklist is deleted as soon as it is found. Set `_BLACKLIST_` to `false` for a read-only scan.
+* **It has no login.** Anyone who can open the page can scan the server. Give it an unguessable name, protect it with HTTP auth, or remove it after use.
+* **A flag is a lead, not proof.** Legitimate code can look suspicious, and a determined attacker can write a shell that scores low. Read a flagged file before acting on it.
+* **The test samples are live shells.** Keep a checkout of this repository out of any web root.
 
-* **Big sites, small hosts:** the file list arrives a page at a time within the host's time limit, analysis starts on the first page, and several batches run at once. A busy host gets fewer requests and a retry later; a request that gets no answer is retried smaller, down to the one file that kills the server, which is skipped and named.
-* **Rules:** weighted PHP tokens (execution, obfuscation, upload, user input) and structural signals for what names alone can't show: calls through variables or request values, function names hidden in strings, `preg_replace` with `/e`, backticks, payloads after `__halt_compiler()`, foreign server code in PHP-named files.
-* **ML model:** a tiny logistic regression over hashed token features, run in the browser, scored on the whole file and on each function or class so a shell injected into a big file still shows. It can only add to a file's score.
-* **Statistics:** files that stand out from the rest of the site by entropy, modification time, ctime–mtime gap or owner.
-* **MD5 lists:** a whitelist skips known-good files, a blacklist deletes known-bad ones.
-* **Vendor checksums:** a file byte-identical to an official release file is marked **VERIFIED** and held below the anomaly bar.
-* **Interface:** sorting, filters, infinite scroll, linked charts (Threat Matrix, timeline, top scores, entropy), one-click copy, VirusTotal links and a search language (below).
-* **Self-contained:** one file, no dependencies, no login (every request carries a CSRF header).
+![Results](screenshots/results.png)
 
-## Usage
+![Charts](screenshots/charts.png)
 
-Needs PHP 4.3 or later with the tokenizer and a web server (PHP's built-in one will do). MHR lookups and the WordPress checksums need PHP 5.2+ and outbound HTTPS; without network access, point the list settings at local copies.
+![Search](screenshots/search.png)
 
-1. Put `main.php` (any name) in a web-accessible directory and open it in a browser.
-2. Enter the directory to scan and click **Scan**. Every file whose name matches `$pattern` is analysed: PHP-like and SSI extensions, names with a PHP inner extension (`x.php.jpg`), `.htaccess`, `.user.ini` and `php.ini`.
-3. Review the table. Flagged files are marked; badges say why.
-4. **MHR SCAN** looks the hashes up in Team Cymru's Malware Hash Registry and deletes files it flags, after the server confirms each file's current hash.
+## How it works
 
-### Search
+```mermaid
+flowchart LR
+    subgraph Browser
+        A[Scan] --> B[List files<br>page by page]
+        B --> C[Send batches<br>in parallel]
+        C --> D[Score each file<br>rules + ML]
+        D --> E[Score the site<br>statistics]
+        E --> F[Table, charts, search]
+    end
+    subgraph Server [main.php on the host]
+        L[listFiles] -.-> B
+        P[process: read, hash,<br>tokenize, extract features] -.-> C
+        N[(Downloads: blacklist, whitelist,<br>checksums, ML model)] --> P
+    end
+```
 
-Press <kbd>/</kbd> to jump to the search box, <kbd>Esc</kbd> to clear it; the **?** button lists the syntax with clickable examples. Plain words must all match, in the path or a matched token.
+1. **List.** The server walks the directory and returns the files whose names match `$pattern`, a page at a time, so a big site never runs into the host's time limit.
+2. **Process.** Batches of files go back to the server, several at once. For each file it computes the MD5 (skipping whitelisted files, deleting blacklisted ones), the byte entropy, the matched needles and structural signals, and the ML feature bitmaps. It also checks the file against official release checksums.
+3. **Score.** The browser turns each row into a threat score (rules plus ML points), then, once every file is in, compares each file with the rest of the site.
+4. **Review.** The worst files come first; badges say why each one is listed.
 
-| Query | Finds |
+Everything a scan needs is in `main.php`, in numbered sections:
+
+| Section | Role |
 |---|---|
-| `eval base64`, `eval OR assert`, `eval -vendor`, `(eval OR assert) -vendor` | both, either, `eval` without `vendor`, groups |
-| `"two words"`, `/regex/` | exact text, a regular expression |
-| `path:` `name:` `dir:` `token:` `ext:` `md5:` `owner:` `dup:` | one property |
-| `score:>=15` `rules:>8` `ml:>80` `size:>100k` `entropy:>5.5` `tokens:<20` `hits:3..10` | numbers, with `>` `>=` `<` `<=` or a range `a..b` (`ml` in %) |
-| `date:7d`, `date:2025-06`, `date:>=2025-01-01`, `date:2025-06-15T14..2025-06-15T16` | recent changes, a period, before or after it, a range |
-| `near:"/path/shell.php"`, `near:is:blacklisted~6h` | files in the same folder as the target(s), or changed close to them in mtime or ctime (`~30m`, `~6h`, `~2d`) |
-| `is:critical -is:verified` | flags: `anomaly` `critical` `blacklisted` `verified` `duplicate` `htaccess` `unreadable` `gone` `mhr` `ml` `mlonly` `rare` `entropy` |
+| 1. Configuration | settings, `$pattern`, needles (`$tokenTiers`), how they combine (`$tokenRoles`), checksum sources |
+| 2. Compatibility | one place for every PHP version and host difference |
+| 3. Helpers | request input, file deletion, warnings |
+| 4. Detection engine | listing, tokenizer, needle matching, structural signals, entropy, ML features |
+| 5. Network | downloads, the cache, hash lists, checksums, the model, MHR |
+| 6. Actions | the AJAX endpoints: `scan`, `process`, `mhr_check`, `mhr_unlink`, `clear_cache` |
+| 7. Bootstrap | runs the request |
+| 8. Page | HTML, the scoring block and the interface |
 
-`near:is:blacklisted -is:blacklisted -is:verified` lists what else an intruder dropped or touched. It works in the scan that found the blacklisted files, since they are deleted then. A time shared by a large part of the site (a deploy, an update, a restore) says nothing about the target and is left out, and the box's tooltip says so. A term that doesn't parse outlines the box in red, with the reason in its tooltip.
+The repository:
+
+```
+main.php           the scanner
+ml-model.json      model weights, downloaded by every install
+checksums.txt      release-file checksums, downloaded by every install
+whitelist.txt      known-good MD5s
+blacklist.txt      known-bad MD5s
+screenshots/       images for this file
+test/              tests, benchmark and model training (test/README.md)
+```
 
 ## How a file is scored
 
-### Threat score
+```mermaid
+flowchart TD
+    T[Matched needles and signals] --> R[Rule score]
+    M[ML features] --> P[ML score P] --> MP[ML points]
+    R --> S[Threat score]
+    MP --> S
+    S --> V{Verified release file?}
+    V -- yes --> VS[Held below half the anomaly bar]
+    V -- no --> K
+    VS --> K{Blacklist or MHR?}
+    K -- yes --> H[Score 100]
+    K -- no --> Z[Compared with the whole site]
+    H --> Z
+    Z --> X{Anomaly?}
+```
 
-Each distinct matched needle adds its weight. Needles are grouped in tiers in `$tokenTiers` (critical execution, obfuscation, obfuscation helpers and I/O, user input, routine), and structural signals sit among them with an `@` prefix, which no real PHP token can match:
+### Rule score
+
+Each distinct needle $n$ matched in the file adds its weight $w_n$ from `$tokenTiers`. Needles are code tokens (`eval`, `base64_decode`, `$_POST`, ...) and structural signals prefixed with `@`:
 
 | Signal | Meaning |
 |---|---|
 | `@input_call` | calls a request value: `$_GET['a']($_GET['b'])` |
-| `@assert_exec` | `assert()` of a string or request value (a plain `assert($x === 3)` is routine) |
-| `@callback_exec` | an execution function passed by name as a callback: `array_map('assert', …)` |
-| `@input_include`, `@wrapper_include` | `include` of a request value, or of a `php://` / `data:` stream |
+| `@assert_exec` | `assert()` of a string or request value |
+| `@callback_exec` | an execution function passed by name: `array_map('assert', ...)` |
+| `@input_include`, `@wrapper_include` | `include` of a request value, or of a `php://` or `data:` stream |
 | `@preg_e`, `` ` ``, `@com_exec` | `preg_replace` with `/e`, backticks, `new COM('WScript.Shell')` |
-| `@foreign_code` | ASP, JSP or Perl CGI in a PHP-named file |
-| `@concat_name` | a function name hidden in a string (`'ba'.'se64_decode'`); the name is matched too |
+| `@foreign_code` | ASP, JSP or Perl CGI inside a PHP-named file |
+| `@concat_name` | a function name hidden in a string: `'ba'.'se64_decode'` |
 | `@halt_payload`, `@long_line`, `@dyn_call` | data after `__halt_compiler()`, a giant line, a call through a variable |
 
-A function name counts only as a global call: the same name as a class, namespace segment or method (`$db->exec()`) is not a match.
-
-`$tokenRoles` decides how needles combine (`calculateThreatScore()`):
-
-* A critical token together with obfuscation, upload handling or user input multiplies the score.
-* Without any critical token, obfuscation and upload needles are dampened: compression, mail and upload code use them legitimately.
-* Bonuses: real code in an `uploads` folder; a suspicious folder (`upload`, `cache`, `tmp`, `images`, `media`) when the file is already suspicious; high entropy; two or more server-reconnaissance calls (`php_uname`, `get_current_user`, `disk_free_space`, …).
-
-### ML points
-
-The model's score $P$ adds points after the multipliers, so they are never multiplied. They rise linearly from nothing at `ML_FLOOR`, reach the anomaly bar (`ANOMALY_SCORE`) at `ML_THRESHOLD` and the critical bar (`CRITICAL_SCORE`) at `ML_CRITICAL`, and keep climbing above it:
+A name counts only as a global call, so `$db->exec()` or `new System()` does not match `exec` or `system`. The needles combine through `$tokenRoles`:
 
 $$
-\text{points}(P) = \begin{cases}
-0 & P \le P_{\text{floor}} \\
-A \cdot \dfrac{P - P_{\text{floor}}}{P_{\text{bar}} - P_{\text{floor}}} & P_{\text{floor}} < P < P_{\text{bar}} \\
-A + (C - A) \cdot \dfrac{P - P_{\text{bar}}}{P_{\text{crit}} - P_{\text{bar}}} & P \ge P_{\text{bar}}
+S_{\mathrm{rules}} = m \sum_{n \in N} d_n w_n + b
+$$
+
+* $N$ is the set of distinct matched needles.
+* $d_n$ dampens obfuscation and upload needles when the file has no critical (execution) needle: compression, mail and upload code use them legitimately.
+* $m$ multiplies the score when a critical needle meets obfuscation, upload handling or user input.
+* $b$ adds bonuses: real code in an `uploads` folder, a suspicious folder (`upload`, `cache`, `tmp`, `images`, `media`) for a file that already scores, high entropy, and two or more server-reconnaissance calls (`php_uname`, `get_current_user`, ...).
+
+### ML score
+
+`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a logistic regression over the set bits:
+
+$$
+P = \sigma\left(b_0 + s \sum_{i \in \mathrm{bits}} w_i\right), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}
+$$
+
+A shell injected into a large legitimate file is diluted by the code around it, so each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
+
+$$
+P = \max\left(P_{\mathrm{file}},\ \max_u \left\lbrace P_u : P_u \ge \tau \right\rbrace\right)
+$$
+
+$P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$), and on:
+
+$$
+\mathrm{points}(P) =
+\begin{cases}
+0 & P \le p_0 \\
+A \dfrac{P - p_0}{p_1 - p_0} & p_0 < P < p_1 \\
+A + (C - A) \dfrac{P - p_1}{p_2 - p_1} & P \ge p_1
 \end{cases}
 $$
 
-with $A$ = `ANOMALY_SCORE`, $C$ = `CRITICAL_SCORE` and $P_{\text{floor}}$, $P_{\text{bar}}$, $P_{\text{crit}}$ = `ML_FLOOR`, `ML_THRESHOLD`, `ML_CRITICAL`. So a file the model is sure of is flagged on the ML alone, and a moderate score can lift a file with some rule evidence over the bar. The rule score grows with file size, one weight per needle, so a confident model is allowed to outrank a large legitimate file. Each row shows the split (`rules 3.2 + ML 4.0`). The thresholds are set for recall: a missed shell costs more than a false positive.
+The model can only add points, never remove them. The thresholds favour recall: a missed shell costs more than a false positive.
 
-### Statistics
-
-Entropy is computed over each file's bytes:
+### Threat score
 
 $$
-H = -\sum_i p_i \log_2 p_i
+S = S_{\mathrm{rules}} + \mathrm{points}(P)
 $$
 
-Plain PHP sits well below `HIGH_ENTROPY`; packed or encoded payloads sit above it.
-
-Outliers are measured with robust Z-scores, because a mean and standard deviation get pulled toward the very outliers being hunted:
+A file byte-identical to an official release file (see [checksums](#hash-lists-checksums-and-the-model)) is vendor code, so its score saturates below $V$ (`VERIFIED_MAX`, half the anomaly bar):
 
 $$
-Z = \frac{x - \tilde{x}}{s}, \qquad s = 1.4826 \cdot \mathrm{median}(|x_i - \tilde{x}|)
+S_{\mathrm{verified}} = \frac{V S}{S + V}
 $$
 
-with the mean absolute deviation ($s = 1.2533 \cdot \overline{|x_i - \tilde{x}|}$) when more than half the values tie. Z-scores are computed for size, modification time, tokens, suspicious-token count, entropy and the ctime − mtime gap. The gap matters because an attacker can backdate mtime with `touch` but not ctime; gaps under a day are ignored. A file whose owner owns only a small share of the site (the web server user among FTP-deployed files) is marked **RARE**.
+A blacklist or MHR match lifts the score to 100 either way.
 
-### Anomalies
+### Site statistics
 
-$$
-\text{anomaly} = \text{score} \ge A \;\lor\; Z_{\text{entropy}} > T \;\lor\; |Z_{\text{mtime}}| > T \;\lor\; |Z_{\text{gap}}| > T \;\lor\; \text{rare owner}
-$$
-
-$T$ is the **Z-threshold** control (default `Z_THRESHOLD`). Blacklisted, MHR-flagged and unreadable files are always anomalies. Size, suspicious-token Z and the residual (matched tokens beyond what a file's length predicts) are shown and sortable but never flag a file on their own: none caught a shell the other signals missed. `.htaccess` files and duplicates get badges, not flags.
-
-### Verified files
-
-A file byte-identical to an official release file is vendor code, so what its content scored can't make it a threat: its score saturates below `VERIFIED_MAX` (half the anomaly bar) and its statistics don't count. The blacklist and MHR still lift it to 100. See [Vendor checksums](#vendor-checksums).
-
-## ML model
-
-`ml-model.json` holds a logistic regression with `ML_BUCKETS` int8 weights. On the server, `mlFeatures()` turns a file's tokens into short feature strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy), hashes them into buckets and sends the set as a hex bitmap. The browser adds up the weights:
+Entropy is measured over each file's bytes, where $p_i$ is the share of byte value $i$:
 
 $$
-P = \sigma\left(b + s \sum_{i \in \text{set bits}} w_i\right)
+H = -\sum_{i} p_i \log_2 p_i
 $$
 
-$P$ ranks files; it is not a calibrated probability, and a low score doesn't mean a file is safe. `.htaccess` files aren't scored.
+Plain source stays below `HIGH_ENTROPY`; packed or encoded payloads go above it.
 
-**Per-unit scoring.** A backdoor is usually injected into a legitimate file, and the surrounding code dilutes the whole-file features. So each top-level function and class, and a head and a tail window where pasted code lands, are scored on their own. A unit counts only when it clears `ML_UNIT_FLOOR` ($\tau$) by itself:
+A file is compared with the rest of the site through robust Z-scores, built on the median $\tilde{x}$ so the outliers being hunted can't drag the baseline toward themselves:
 
 $$
-P = \max\left(P_{\text{file}},\ \max\lbrace P_u : P_u \ge \tau \rbrace\right)
+Z = \frac{x - \tilde{x}}{s}, \qquad s = 1.4826 \cdot \operatorname{median}_i \lvert x_i - \tilde{x} \rvert
 $$
 
-The whole-file score is always a term, so this never lowers a score. Small files send no units.
+When more than half the values are equal, $s = 1.2533 \cdot \operatorname{mean}_i \lvert x_i - \tilde{x} \rvert$ instead. Z-scores are computed for size, modification time, tokens, suspicious-token count, entropy and the gap between ctime and mtime: an attacker can backdate mtime with `touch` but not ctime.
 
-**Where it comes from.** Like the hash lists, the model is downloaded from this repository over verified TLS, so retraining updates every install. The file must match a strict format and carry the installed `ML_FEATURE_VERSION`, or it is refused with a warning and ML is off for that scan. Set `_ML_MODEL_URL_` to pin a copy or work offline, or `_ML_` to `false` to turn the model off (which also skips feature extraction on the server).
+### Anomaly
 
-**Limits.** The weights are public, so a determined attacker can write a shell that scores low: the model is a second opinion beside the rules. Every training shell comes from public collections. Legitimate code written in an unusual style (WordPress is one) scores higher than most; verified release files are covered by checksums, but plugins and themes in that style are not.
+$$
+\mathrm{anomaly} = \left(S \ge A\right) \lor \left(Z_{\mathrm{entropy}} > T\right) \lor \left(\lvert Z_{\mathrm{mtime}} \rvert > T\right) \lor \left(\lvert Z_{\mathrm{gap}} \rvert > T\right) \lor \mathrm{rare\ owner}
+$$
+
+$T$ is the **Z-threshold** in the page (default `Z_THRESHOLD`). A rare owner owns only a small share of the site's files, such as the web server user among files deployed over FTP. Blacklisted, MHR-flagged and unreadable files are always anomalies; verified files skip the statistical tests. Critical means $S \ge C$.
+
+## Search
+
+Press <kbd>/</kbd> to search and <kbd>Esc</kbd> to clear; the **?** button lists every form with clickable examples.
+
+| Query | Finds |
+|---|---|
+| `eval base64`, `eval OR assert`, `-vendor`, `(a OR b)` | all words, either word, without, groups |
+| `"exact text"`, `/regex/` | a phrase, a regular expression |
+| `path:` `name:` `dir:` `token:` `ext:` `md5:` `owner:` | one property |
+| `score:>=15` `ml:>80` `size:>100k` `entropy:>5.5` `hits:3..10` | numbers and ranges |
+| `date:7d`, `date:2025-06`, `date:>=2025-01-01` | recent, a period, before or after |
+| `is:critical`, `is:verified`, `is:blacklisted`, ... | badges and flags |
+| `near:"/path/file.php"`, `near:is:blacklisted~6h` | files in the same folder as the targets, or changed close to them in mtime or ctime |
+
+`near:is:blacklisted -is:blacklisted -is:verified` shows what else an intruder dropped or edited. A time shared by a large part of the site (a deploy or a restore) says nothing and is skipped; the box's tooltip says so.
+
+## Hash lists, checksums and the model
+
+* **Whitelist:** known-good MD5s, skipped. **Blacklist:** known-bad MD5s, deleted. Both come from this repository; contributions to the blacklist should include the file.
+* **Vendor checksums:** WordPress core and wordpress.org plugin checksums come from WordPress's APIs; `checksums.txt` covers release files of other projects that the scanner comes near flagging. A path must end the way it does in the release, and changing one byte changes the MD5, so a shell can't hide behind a checksum.
+* **ML model:** `ml-model.json` is downloaded like the lists, so a retrain reaches every install. A model trained for a different feature version (`ML_FEATURE_VERSION`) is refused with a warning.
+
+Downloads use verified TLS, because the blacklist deletes files. They are kept in a private cache folder until **Refresh lists** clears it; on shared hosting a cache folder that another account could write to is refused.
+
+## Compatibility
+
+`main.php` runs on PHP 4.3 and every later version, and adapts to the host by itself:
+
+| Situation | What happens |
+|---|---|
+| Old PHP | PHP 4 syntax only; missing functions are checked with `functionAvailable()` before use |
+| Functions in `disable_functions` | skipped or replaced (`set_time_limit`, `ini_set`, `json_encode`, cURL) |
+| No `json_encode` / `json_decode` | `jsonEncode()` writes JSON itself; MHR and the WordPress APIs need PHP 5.2+ and are skipped without them |
+| No cURL | downloads use PHP's URL streams |
+| No CA bundle | downloads are refused with a warning rather than trusted unverified |
+| PHP 8 tokens, `short_open_tag` | normalised, so every PHP version extracts the same features |
+| Short `max_execution_time` | the file list comes in pages that each end within the limit |
+| Busy or throttled host | fewer requests at once, retried after a wait |
+| A file that crashes PHP | its batch is split until that file is found and skipped by name |
+| Names that aren't UTF-8 | paths travel percent-encoded, byte for byte |
+| Symlinks, FIFOs | symlinked folders aren't followed, FIFOs are skipped |
+| Shared temp folder | the download cache is used only when it belongs to the PHP user |
+
+The page needs a current browser (ES2015 JavaScript).
 
 ## Configuration
 
-Every setting is a constant at the top of `main.php`, defined with `settingDefault()`, where its default and a comment live. Change it there, or leave `main.php` untouched and define the constant first, e.g. from a file named in php.ini's `auto_prepend_file`:
+Every setting is a constant near the top of `main.php`, created with `settingDefault()`; the default and a short comment sit next to each. Either edit them there, or leave `main.php` untouched and define the constant before it runs:
 
 ```php
 <?php
-define('_BLACKLIST_', false);                    // never delete anything
-define('_ML_MODEL_URL_', '/srv/ml-model.json');  // offline copy of the model
+// prepend.php, loaded through php.ini or .user.ini:
+//   auto_prepend_file = /path/to/prepend.php
+define('_BLACKLIST_', false);                   // never delete anything
+define('_ML_MODEL_URL_', '/srv/ml-model.json'); // local copy of the model
 ```
 
 | Setting | Meaning |
 |---|---|
-| `_WHITELIST_`, `_BLACKLIST_`, `_MHR_`, `_CHECKSUMS_`, `_ML_` | turn a feature on or off |
-| `_WHITELIST_URL_`, `_BLACKLIST_URL_`, `_CHECKSUMS_URL_`, `_ML_MODEL_URL_` | where lists, checksums and the model come from (a URL or a local file) |
+| `_WHITELIST_`, `_BLACKLIST_`, `_CHECKSUMS_`, `_ML_`, `_MHR_` | turn a feature on or off |
+| `_WHITELIST_URL_`, `_BLACKLIST_URL_`, `_CHECKSUMS_URL_`, `_ML_MODEL_URL_` | where each download comes from: a URL or a local file |
 | `_WP_CORE_CHECKSUMS_URL_`, `_WP_PLUGIN_CHECKSUMS_URL_` | WordPress checksum API templates (`{version}`, `{locale}`, `{slug}`) |
-| `_MHR_URL_`, `_MHR_USER_`, `_MHR_PASS_` | MHR endpoint and the account used when the page sends none |
-| `TIME_LIMIT`, `HTTP_CONNECT_TIMEOUT`, `HTTP_TIMEOUT` | time limits for a request and for downloads |
-| `LIST_PAGE_FILES` | files per listing request (a page also ends within the host's time limit); `0` lists everything at once |
-| `MAX_PARALLEL` | batches analysed at once, at most; `1` is one at a time |
+| `_MHR_URL_`, `_MHR_USER_`, `_MHR_PASS_` | Malware Hash Registry endpoint and account |
+| `TIME_LIMIT`, `HTTP_CONNECT_TIMEOUT`, `HTTP_TIMEOUT` | request and download time limits |
+| `LIST_PAGE_FILES` | files per listing page; `0` lists everything at once |
+| `MAX_PARALLEL` | batches in flight at most; `1` sends one at a time |
 | `TABLE_PAGE_ROWS` | rows drawn at a time; `0` draws all |
-| `ANOMALIES_ONLY_ABOVE` | a scan of more files opens on "Only Anomalies"; `0` never |
-| `CACHE_DIR` | where downloads are kept until deleted; `''` disables the cache |
+| `ANOMALIES_ONLY_ABOVE` | above this many files the table opens on "Only Anomalies"; `0` never |
+| `CACHE_DIR` | download cache folder; `''` turns the cache off |
 | `MHR_BATCH`, `LONG_LINE_BYTES`, `HALT_PAYLOAD_BYTES` | MHR batch size and two signal thresholds |
 
-Which files are scanned (`$pattern`), the needles and their weights (`$tokenTiers`) and how they combine (`$tokenRoles`) are defined next to the settings; the page reads them from the server. `main.php` copes with the host by itself: disabled functions are skipped or replaced, downloads use cURL or PHP's streams, and PHP 8's tokens and the host's `short_open_tag` are normalised so every PHP version extracts the same features.
+Next to the settings: `$pattern` (which file names are scanned), `$tokenTiers` (needle weights), `$tokenRoles` (how needles combine) and `$checksumSources` (where vendor checksums come from). The page reads all of them from the server.
 
-## Hash lists and downloads
+## Guide
 
-* **Whitelist:** MD5s of known-good files, skipped entirely. Harvested from common frameworks; trust or edit it as you see fit.
-* **Blacklist:** MD5s of known malware, deleted when found. Contributions should come with the source file.
+### What you need
 
-Both are fetched from this repository's `main` branch, like `checksums.txt` and the model. Downloads use verified TLS (the blacklist deletes files); a host without a CA bundle scans without them and says so. They are kept in a private cache folder (`sussyfinder-…` in the system temp folder, or `CACHE_DIR`) until **Refresh lists** clears it. On shared hosting the temp folder is shared, so the cache is only used when it belongs to the PHP user and nobody else can write to it: a planted blacklist would delete files. To avoid the network entirely, point the URL settings at local copies.
+* PHP 4.3 or later with the tokenizer (built in on almost every PHP). PHP 5.2+ with OpenSSL for MHR lookups and WordPress checksums.
+* A web server, or PHP's built-in server (`php -S`, PHP 5.4+).
+* A current browser.
+* Read access to the files to scan, and write access to delete blacklisted ones.
 
-## Vendor checksums
+Download `main.php` from this repository. Nothing else is needed; the lists and the model are fetched when a scan starts.
 
-Most false positives are vendor code that legitimately uses `eval`, `exec` or `base64_decode`. Content can't tell it from a shell; a checksum can. Sources, in order:
+### Shared hosting (cPanel, Plesk, FTP)
 
-* **WordPress core:** each install is found by its `wp-includes/version.php`, whose version and locale pick the checksums from `api.wordpress.org`.
-* **wordpress.org plugins:** a plugin's `Version:` header picks its checksums from `downloads.wordpress.org`. Premium plugins and themes have none.
-* **`checksums.txt`:** release files of the projects in the test corpora that the scanner comes near flagging (anything else isn't flagged anyway), rebuilt by `test/run checksums --write`. A file's path must end the way it does in the release, so a release installed anywhere matches.
+1. Rename `main.php` to something unguessable, for example `scan-7f3k2q.php`.
+2. Upload it into the site's web root with the file manager or FTP.
+3. Open `https://your-site/scan-7f3k2q.php`, check the directory field (it starts at the script's own folder) and click **Scan**.
+4. Delete the file when you are done.
 
-A shell can't hide this way: injecting code changes the MD5, a dropped file isn't in any release, and matching an existing MD5 needs a second preimage. (MD5, because PHP 4.3 has no `hash()`; MD5's known weakness is collisions, which need both files made by the attacker.) Not covered: modified files, custom code, and releases no list has hashed. Trusted, and worth knowing: an official release that was itself backdoored, which the badge names so it can be checked. The WordPress sources are rows of `$checksumSources`; a platform publishing per-file MD5s in the same shape needs only another row.
+To keep it on the server, put it in a folder protected by HTTP auth (cPanel: *Directory Privacy*).
 
-## Testing
-
-Everything runs through `test/run`; [`test/README.md`](test/README.md) lists the commands and maps the tree.
+### Linux
 
 ```bash
-test/run setup        # fetch the benchmark samples (once); --all for every sample
-test/run all          # unit + bench + ui: run before a commit
-test/run train        # cross-validated rates of the model; --write retrains ml-model.json
+# Debian, Ubuntu
+sudo apt install php-cli php-curl
+# Fedora, RHEL
+sudo dnf install php-cli
+# Arch
+sudo pacman -S php
+
+mkdir ~/sussyfinder && cd ~/sussyfinder
+curl -O https://raw.githubusercontent.com/Cvar1984/sussyfinder/main/main.php
+php -S 127.0.0.1:8000
 ```
 
-The samples are git submodules under `test/corpora/`: webshell collections in `positive/`, legitimate frameworks and CMSs across many releases in `noise/`. They are real, working shells: they are only read, never executed, but keep the checkout out of any web root.
+Open `http://127.0.0.1:8000/main.php` and enter the directory to scan, such as `/var/www/html`. Run `php -S` as a user that can read that directory; to let it delete blacklisted files it also needs write access.
 
-`test/run bench` and `test/run train` print the current detection and false-positive rates. Quote those, not numbers from an older commit. `train` holds out whole project families and clusters of near-identical shells, so every rate is measured on code its model never saw, and it also tests each shell injected into a legitimate file.
+On a remote server, keep the page private with an SSH tunnel instead of opening a port:
 
-Before training, exact duplicates, `.htaccess` files and shell-collection files with no server code are dropped, as are files listed in [`test/corpora/not-shells.txt`](test/corpora/not-shells.txt) (libraries, configs and other non-shells that ship in shell collections). In `.gitmodules`, a sample can carry `family` (held out together), `subdir`, `exclude` (folders that aren't samples of its label, never checked out), `release = false` (not listed in `checksums.txt`) and `benchmark = true`.
+```bash
+# on the server
+php -S 127.0.0.1:8000
+# on your computer
+ssh -L 8000:127.0.0.1:8000 user@server
+```
 
-## Screenshots
+Then open `http://127.0.0.1:8000/main.php` locally.
 
-![Charts](demo1.png)
-![Results table](demo2.png)
+To run it under Apache or Nginx instead, place it in a protected location of the document root; it needs no extra modules.
 
-## Security & disclaimer
+### macOS
 
-This tool is for administrators and security researchers. It deletes files and can produce false positives: audit flagged files before acting. The author is not responsible for data loss or damage caused by its use.
+```bash
+brew install php
+mkdir ~/sussyfinder && cd ~/sussyfinder
+curl -O https://raw.githubusercontent.com/Cvar1984/sussyfinder/main/main.php
+php -S 127.0.0.1:8000
+```
 
-Built-in protections: a CSRF header on every request, MHR confirmation on the server before an MHR deletion, verified TLS for downloads, an owner check on the download cache, and file names treated as untrusted in the page.
+Open `http://127.0.0.1:8000/main.php`. To scan a folder under your home directory, grant your terminal *Full Disk Access* in System Settings if macOS blocks it.
+
+### Windows
+
+1. Download PHP (the *Thread Safe* zip) from [windows.php.net](https://windows.php.net/download/) and extract it, for example to `C:\php`.
+2. Copy `php.ini-production` to `php.ini`. Set `extension_dir = "C:\php\ext"` and remove the `;` in front of `extension=curl` and `extension=openssl`, which the downloads need.
+3. Save `main.php` to a folder, for example `C:\sussyfinder`, then in PowerShell:
+
+```powershell
+cd C:\sussyfinder
+C:\php\php.exe -S 127.0.0.1:8000
+```
+
+4. Open `http://127.0.0.1:8000/main.php` and enter a path such as `C:\xampp\htdocs`.
+
+XAMPP, WampServer and Laragon work too: put `main.php` in their web root (`htdocs` or `www`) and open it through their local address.
+
+### Offline hosts
+
+Download `whitelist.txt`, `blacklist.txt`, `checksums.txt` and `ml-model.json` from this repository, copy them to the host, and point the URL settings at them:
+
+```php
+define('_WHITELIST_URL_', '/srv/sussyfinder/whitelist.txt');
+define('_BLACKLIST_URL_', '/srv/sussyfinder/blacklist.txt');
+define('_CHECKSUMS_URL_', '/srv/sussyfinder/checksums.txt');
+define('_ML_MODEL_URL_', '/srv/sussyfinder/ml-model.json');
+define('_MHR_', false);
+```
+
+### Reading the results
+
+* **Badges:** `CRITICAL` and `HIGH RISK` with the score, `ML +x` when the model added points, `VERIFIED` for an official release file, `BLACKLIST`, `MHR HIT`, `NOT READABLE`, `GONE` (deleted or moved during the scan), `HTACCESS`, `DUPLICATE`.
+* **Each row:** the matched needles (critical ones highlighted), then size, tokens, entropy and the score split into rules and ML. Click a path to copy it; 📋 copies the MD5 and **VT** opens it on VirusTotal.
+* **Filters and sorting** apply to every file, not only the rows drawn so far.
+* **Charts:** drag a box on the Threat Matrix or Entropy chart, or click timeline bars (Ctrl or ⌘ adds), to select files; <kbd>Esc</kbd> clears the selection.
+* **Copy** puts every file the table shows on the clipboard, with its details.
+* **MHR SCAN** asks Team Cymru's Malware Hash Registry about every hash and deletes the files it confirms, after the server checks each file's current hash.
+* **Refresh lists** clears the download cache, so the next scan pulls the latest lists and checksums, and offers to reload the page for the latest model.
+
+### After a hit
+
+1. Read the flagged file; the matched needles show where to look.
+2. Search `near:"<its path>"` to list files in the same folder or changed at the same time.
+3. Check `is:verified` files that changed recently: a release file edited in place loses its checksum and shows up again.
+4. Remove the shell, then find how it got in: an outdated plugin, an upload form, a leaked password. Scan again afterwards.
+
+### Development
+
+```bash
+git clone https://github.com/Cvar1984/sussyfinder.git
+cd sussyfinder
+test/run setup     # fetch the benchmark samples
+test/run all       # unit tests, benchmark and browser test
+test/run train     # cross-validated model rates; --write retrains ml-model.json
+```
+
+The tests need Node.js and PHP; `test/run matrix` also needs Docker, `test/run ui` Chrome or Chromium. [test/README.md](test/README.md) describes every command, and [RULES.md](RULES.md) the code rules and the decisions behind the current design. The sample corpora are real shells: keep the checkout out of any web root.
+
+## Security and disclaimer
+
+This tool deletes files and can report false positives. Audit flagged files before acting on them. The author is not responsible for data loss or damage caused by its use.
+
+Built in: a CSRF header on every request, server-side MHR confirmation before an MHR deletion, verified TLS for downloads, an ownership check on the download cache, and file names treated as untrusted data in the page.
 
 ## Contributing
 
-Pull requests are welcome; for major changes, open an issue first. See [CONTRIBUTING.md](CONTRIBUTING.md) and [RULES.md](RULES.md).
+Pull requests are welcome; open an issue first for larger changes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

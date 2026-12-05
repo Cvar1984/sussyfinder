@@ -1,4 +1,4 @@
-# Rules for agents working on SussyFinder
+# Development rules
 
 Read this before changing anything. It collects the maintainer's standing rules
 and the decisions behind the current code, so they don't get re-litigated.
@@ -48,11 +48,14 @@ users.
    numbers you didn't run.
 7. **Git:** commit only when asked, on `main` (the maintainer's workflow).
    Stage specific files; never `git add -A` (it would sweep in the corpora).
-   No AI attribution in commits.
 8. The in-page JS is modern (ES2015+). The PHP4 rule is about PHP only.
-9. **Docs describe mechanisms, not measurements.** Name the constant or the
+9. **Docs** describe mechanisms, not measurements: name the constant or the
    command that holds a value instead of copying the value, so a retrain or a
-   tuning change doesn't leave the docs stale.
+   tuning change doesn't leave them stale. Keep them brief, write maths in
+   GitHub-compatible LaTeX (`$...$`, `$$...$$`), and don't use em dashes.
+   `README.md` opens with what the project does, how it works and what to
+   watch out for, then screenshots, and ends with the installation guide;
+   regenerate `screenshots/` when the interface changes.
 
 ## How main.php fits together
 
@@ -167,7 +170,7 @@ test/run all               # unit + bench + ui
 
 The baseline is whatever `test/run bench` prints on the current commit: run it
 before and after a change and compare. `test/run matrix` must match the local
-php everywhere except known tokenizer differences: PHP 5.6–7.2 tokenize some
+php everywhere except known tokenizer differences: PHP 5.6 to 7.2 tokenize some
 modern code differently, `total_tokens` differs slightly on old PHP, and with
 PHTest's legacy builds 4.1/4.2 are below the floor, 4.3.0's tokenizer crashes
 on some modern files (skipped and resumed), and 4.3/5.0 add `@dyn_call` on
