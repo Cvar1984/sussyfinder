@@ -206,7 +206,7 @@ async function train() {
     // training files for the scorecard's capacity line
     sets.push(pool.map(d => d.idx));
     log(`training ${sets.length} models in parallel`);
-    const models = (await ml.trainParallel(packed, sets, { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden })).map(ml.quantize);
+    const models = (await ml.trainParallel(packed, sets, { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden, seed: opts.seed })).map(ml.quantize);
     const unitFloor = constant(ctx, 'ML_UNIT_FLOOR');
     models.slice(0, opts.folds).forEach((model, f) => {
         const score = ml.scorerUnits(model, unitFloor);
@@ -255,6 +255,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         l2: { type: 'string', default: '0.0005', help: 'L2 penalty on the weights' },
         epochs: { type: 'string', help: 'training epochs (default: 400 full-batch, or 12 mini-batch with --hidden)' },
         hidden: { type: 'string', default: '0', help: 'hidden ReLU units (0: logistic regression, what main.php runs)' },
+        seed: { type: 'string', default: '1', help: 'random seed of a --hidden model (initial weights, batch order)' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
@@ -268,7 +269,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     run(parsed) {
         args = parsed;
         opts = {
-            folds: parseInt(args.folds, 10), l2: parseFloat(args.l2), hidden: parseInt(args.hidden, 10),
+            folds: parseInt(args.folds, 10), l2: parseFloat(args.l2), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10),
             cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
         };
         opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 12 : 400;
