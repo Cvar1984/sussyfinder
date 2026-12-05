@@ -254,6 +254,10 @@ Each was measured when it was made (see git history). Re-measure with
   per-file checksums; sources are data (`$checksumSources`). Shipping the
   trainer to learn on the live site was rejected: a site can't label its own
   files, so a shell already there would be learned as normal.
+- **WordPress `xmlrpc.php` is blacklisted on purpose** (owner's call): it is
+  the usual gateway for brute force and exploits, and deleting it is harmless
+  for most sites. Don't remove those hashes, and expect the file to be flagged
+  rather than verified.
 - **Scan progress:** each batch is listed as it arrives, scored on its own;
   the statistics need the whole scan, so the final rescore flags outliers and
   redraws the table. Periodic full rescores during a scan blocked the page.
