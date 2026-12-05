@@ -3075,6 +3075,12 @@ if (isset($_POST['ajax_action'])) {
             // into critical only: nothing below ML_THRESHOLD changes. Lower adds
             // a few shells for many more benign files in critical.
             const ML_CRITICAL = 0.95;
+            // Above CRITICAL_SCORE the rule score counts only logarithmically
+            // (rulePoints()), so a big framework file, which collects a weight
+            // for every needle it matches, can't outrank a shell the model is sure
+            // of. Below it nothing changes, so the same files are flagged and
+            // critical. Smaller spreads more of the critical order to the model.
+            const RULE_SPREAD = 1;
             // Per-unit scoring (mlScoreUnits): a single top-level function or
             // class counts as a shell on its own only if it independently clears
             // this bar — the same bar a whole file must clear to be flagged. A
@@ -3088,6 +3094,13 @@ if (isset($_POST['ajax_action'])) {
             const ML_UNIT_FLOOR = ML_THRESHOLD;
 
             // floor: ML_FLOOR unless given (test/run train sweeps it)
+            // The rule score's part of the threat score: unchanged up to
+            // CRITICAL_SCORE, logarithmic above it (RULE_SPREAD)
+            function rulePoints(score) {
+                if (score <= CRITICAL_SCORE) return score;
+                return CRITICAL_SCORE + RULE_SPREAD * Math.log(1 + (score - CRITICAL_SCORE) / RULE_SPREAD);
+            }
+
             function mlPoints(ml, floor) {
                 if (floor === undefined) floor = ML_FLOOR;
                 if (ml === null || ml <= floor) return 0;
@@ -3279,6 +3292,7 @@ if (isset($_POST['ajax_action'])) {
                             mlPoints: 0,
                             mlOnly: false,
                             ruleScore: 0,
+                            rulePoints: 0,
                             threatScore: 0,
                             date: formatDate(d.mtime),
                             suspCount: 0
@@ -3289,7 +3303,8 @@ if (isset($_POST['ajax_action'])) {
                     const ml = d.mlScore;
                     const mlPts = mlPoints(ml);
                     const ruleScore = calculateThreatScore(d, weights);
-                    let threatScore = Math.round((ruleScore + mlPts) * 100) / 100;
+                    const rulePts = rulePoints(ruleScore);
+                    let threatScore = Math.round((rulePts + mlPts) * 100) / 100;
                     // A verified file is the vendor's code, so what its content scored
                     // can't make it a threat: the score saturates below VERIFIED_MAX,
                     // staying in order among verified files (7 -> 2.55, 466 -> 3.97).
@@ -3329,6 +3344,7 @@ if (isset($_POST['ajax_action'])) {
                         mlPoints: mlPts,
                         mlOnly: false,
                         ruleScore: ruleScore,
+                        rulePoints: rulePts,
                         contentScore: contentScore,
                         threatScore: threatScore,
                         date: d.mtime ? formatDate(d.mtime) : 'N/A',
@@ -4017,7 +4033,7 @@ if (isset($_POST['ajax_action'])) {
                 } else {
                     const sizeKB = (d.size / 1024).toFixed(1);
                     const entStr = d.entropy !== null ? d.entropy.toFixed(2) : 'N/A';
-                    verbosity = `${d.date} | Size: ${sizeKB} KB | Tokens: ${d.total_tokens || 0} | Suspicious: ${d.suspCount} | Entropy: ${entStr} | Score: ${d.threatScore.toFixed(1)}${d.mlScore !== null ? ' (rules ' + d.ruleScore.toFixed(1) + ' + ML ' + d.mlPoints.toFixed(1) + ' from ' + Math.round(d.mlScore * 100) + '%)' : ''} | Z‑Susp: ${d.zScores.susp.toFixed(1)} | Z‑Ctime: ${d.zScores.ctime.toFixed(1)} | Owner: ${d.owner}${d.rareOwner ? ' (RARE)' : ''}`;
+                    verbosity = `${d.date} | Size: ${sizeKB} KB | Tokens: ${d.total_tokens || 0} | Suspicious: ${d.suspCount} | Entropy: ${entStr} | Score: ${d.threatScore.toFixed(1)}${d.mlScore !== null ? ' (rules ' + d.rulePoints.toFixed(1) + (d.rulePoints !== d.ruleScore ? ' of ' + d.ruleScore.toFixed(0) : '') + ' + ML ' + d.mlPoints.toFixed(1) + ' from ' + Math.round(d.mlScore * 100) + '%)' : ''} | Z‑Susp: ${d.zScores.susp.toFixed(1)} | Z‑Ctime: ${d.zScores.ctime.toFixed(1)} | Owner: ${d.owner}${d.rareOwner ? ' (RARE)' : ''}`;
                 }
 
                 const fileLink = `<span class="file-link" data-copy="${escapeHtml(d.path)}">${escapeHtml(d.path)}</span>`;
@@ -4112,7 +4128,7 @@ if (isset($_POST['ajax_action'])) {
                         if (d.verified) line += ' [VERIFIED: ' + d.verified + ']';
                         if (!d.is_unreadable && d.size !== null) {
                             const sizeKB = (d.size / 1024).toFixed(1);
-                            line += ` | ${d.date} | Size: ${sizeKB} KB | ThreatScore: ${d.threatScore.toFixed(1)}${d.mlScore !== null ? ' (rules ' + d.ruleScore.toFixed(1) + ' + ML ' + d.mlPoints.toFixed(1) + ' from ' + Math.round(d.mlScore * 100) + '%)' : ''} | Tokens: ${d.total_tokens} | Suspicious: ${d.suspCount} | Z-Susp: ${d.zScores.susp.toFixed(1)}`;
+                            line += ` | ${d.date} | Size: ${sizeKB} KB | ThreatScore: ${d.threatScore.toFixed(1)}${d.mlScore !== null ? ' (rules ' + d.rulePoints.toFixed(1) + (d.rulePoints !== d.ruleScore ? ' of ' + d.ruleScore.toFixed(0) : '') + ' + ML ' + d.mlPoints.toFixed(1) + ' from ' + Math.round(d.mlScore * 100) + '%)' : ''} | Tokens: ${d.total_tokens} | Suspicious: ${d.suspCount} | Z-Susp: ${d.zScores.susp.toFixed(1)}`;
                             if (d.md5 && d.md5 !== 'N/A') line += ` | MD5: ${d.md5}`;
                         } else {
                             line += ` | ${d.date}`;

@@ -61,7 +61,7 @@ function printReport(mal, ben, clusters, ctx) {
     // How main.php combines them: ML points added to the rule score (mlPoints())
     console.log(`\nThreat score with ML points (ML_FLOOR sweep, shipped ${floor}):`);
     [0.3, 0.4, 0.5, 0.6].forEach(f => {
-        const combined = d => d.ruleScore + ctx.mlPoints(d.cvScore, f);
+        const combined = d => ctx.rulePoints(d.ruleScore) + ctx.mlPoints(d.cvScore, f);
         line(`  anomaly, floor ${f}${f === floor ? ' *' : ''}`, d => d.ruleAnomaly || combined(d) >= anomalyScore);
         line(`  score >= ${criticalScore}, floor ${f}`, d => combined(d) >= criticalScore);
     });
@@ -110,7 +110,7 @@ function printInjected(injected, models, ctx) {
         [`rules (score >= ${anomalyScore})`, d => d.ruleScore >= anomalyScore],
         [`ml >= ${threshold}`, d => d.cvScore >= threshold],
         [`rules or ml >= ${threshold}`, d => d.ruleScore >= anomalyScore || d.cvScore >= threshold],
-        [`rules + ML points >= ${anomalyScore}`, d => d.ruleScore + ctx.mlPoints(d.cvScore) >= anomalyScore],
+        [`rules + ML points >= ${anomalyScore}`, d => ctx.rulePoints(d.ruleScore) + ctx.mlPoints(d.cvScore) >= anomalyScore],
     ];
     console.log(`\nInjected into legitimate files (held out; ${injected.length} PHP shells, each inside a file from a project family its model never saw):`);
     console.log(`  ${''.padEnd(28)} on its own   injected`);
@@ -120,7 +120,7 @@ function printInjected(injected, models, ctx) {
     });
     if (args.list) {
         console.log('\nINJECTED MISSES (rules + ML points):');
-        injected.filter(x => x.ruleScore + ctx.mlPoints(x.cvScore) < anomalyScore).forEach(x => console.log(`  ${x.shell.id}  ml=${x.cvScore.toFixed(3)} rules=${x.ruleScore}`));
+        injected.filter(x => ctx.rulePoints(x.ruleScore) + ctx.mlPoints(x.cvScore) < anomalyScore).forEach(x => console.log(`  ${x.shell.id}  ml=${x.cvScore.toFixed(3)} rules=${x.ruleScore}`));
     }
 }
 
@@ -177,6 +177,11 @@ async function train() {
     });
     printReport(mal, ben, clusters, ctx);
     printInjected(injected, models, ctx);
+    if (args.dump) {
+        const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, ruleScore: d.ruleScore, ml: d.cvScore }, extra));
+        fs.writeFileSync(args.dump, samples.map(d => line(d)).concat(injected.map(x => line(x.shell, { id: x.shell.id + ' -> ' + x.host.id, host: x.host.corpus, injected: true, ruleScore: x.ruleScore, ml: x.cvScore }))).join('\n') + '\n');
+        console.log(`wrote ${args.dump}`);
+    }
 
     const finalModel = wantFinal ? models[models.length - 1] : null;
     for (const dir of args.check || []) await checkDir(dir, finalModel, ctx);
@@ -213,6 +218,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         check: { type: 'string', multiple: true, arg: 'dir', help: 'how many files in a trusted dir get flagged (repeatable)' },
         write: { type: 'boolean', help: 'train on everything and write ml-model.json' },
         augment: { type: 'boolean', help: 'also train on the shells injected into legitimate files' },
+        dump: { type: 'string', arg: 'file', help: 'write every file\'s rule score and held-out ML score as JSON lines' },
     },
     examples: ['test/run train --by-family', 'test/run train --write', 'test/run train --check /srv/www/myapp'],
     run(parsed) {

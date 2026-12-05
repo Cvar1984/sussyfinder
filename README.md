@@ -138,8 +138,13 @@ The model can only add points, never remove them. The thresholds favour recall: 
 ### Threat score
 
 $$
-S = S_{\mathrm{rules}} + \mathrm{points}(P)
+S = R\left(S_{\mathrm{rules}}\right) + \mathrm{points}(P), \qquad R(x) = \left\lbrace \begin{array}{ll}
+x & x \le C \\
+C + k \ln\left(1 + \displaystyle\frac{x - C}{k}\right) & x > C
+\end{array} \right.
 $$
+
+The rule score grows with the number of needles a file matches, so a large framework file can collect hundreds of points. Above the critical bar $C$ it therefore counts only logarithmically ($k$ is `RULE_SPREAD`): flags don't change, but among critical files the ML score decides the order, so a confident shell isn't buried under big vendor files. Each row shows the split, for example `rules 21.1 of 466 + ML 17.3`. Files with equal scores are listed most recent first.
 
 A file byte-identical to an official release file (see [checksums](#hash-lists-checksums-and-the-model)) is vendor code, so its score saturates below $V$ (`VERIFIED_MAX`, half the anomaly bar):
 

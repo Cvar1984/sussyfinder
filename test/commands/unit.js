@@ -165,6 +165,14 @@ function jsTests() {
         assert(ctx.mlPoints(c('ML_CRITICAL')) === c('CRITICAL_SCORE'), 'critical');
         for (let m = 0; m < 1; m += 0.01) assert(ctx.mlPoints(m + 0.01) >= ctx.mlPoints(m), 'monotonic at ' + m.toFixed(2));
     });
+    test('rule points: unchanged up to the critical bar, logarithmic above it', () => {
+        const ctx = loadScoring({ weights: {} });
+        const C = constant(ctx, 'CRITICAL_SCORE'), A = constant(ctx, 'ANOMALY_SCORE');
+        [0, 3.6, A, 12, C].forEach(x => assert(ctx.rulePoints(x) === x, 'changed below the bar at ' + x));
+        for (let x = 0; x < 2000; x += 7) assert(ctx.rulePoints(x + 7) > ctx.rulePoints(x), 'not rising at ' + x);
+        // a big framework file (rules only) no longer outranks a shell the model is sure of
+        assert(ctx.rulePoints(466) < ctx.rulePoints(40) + ctx.mlPoints(0.99), `framework ${ctx.rulePoints(466)} vs shell ${ctx.rulePoints(40) + ctx.mlPoints(0.99)}`);
+    });
     test('a verified release file scores below VERIFIED_MAX and isn\'t flagged, unless the blacklist or MHR names it', () => {
         const ctx = loadScoring();
         const file = (path, extra) => Object.assign({ path, matched_tokens: ['eval', 'base64_decode', '$_post'], total_tokens: 400, size: 9000,

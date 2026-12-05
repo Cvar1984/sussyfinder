@@ -56,6 +56,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 - No AST parser: it needs PHP 7+ or full sources in the browser, and fails on malformed malware.
 - Short open tags and PHP 8 tokens are normalised so detection doesn't depend on the host.
 - ML is part of the threat score (`mlPoints()`) and keeps climbing past the critical bar, because the rule score grows with file size.
+- Above the critical bar the rule score counts logarithmically (`rulePoints()`, `RULE_SPREAD`), so the order of critical files follows the model instead of file size. It changes no flag; sizing the rules by token count was not used, because it would hide shells injected into big files.
 - Per-unit ML scoring counts a unit only when it clears `ML_UNIT_FLOOR` alone; ungated, odd benign functions flood the results. Retraining on units and shredding the whole body into windows were worse.
 - `--augment` trades standalone shells for injected ones; off by default.
 - A feature change needs an `ML_FEATURE_VERSION` bump, which makes older installs refuse the model; small gains don't justify it.
