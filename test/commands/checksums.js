@@ -18,7 +18,7 @@ const ml = require('../lib/ml');
 const OUT = path.join(ROOT, 'checksums.txt');
 
 async function build(minScore) {
-    const corpora = loadCorpora().filter(isCheckedOut);
+    const corpora = loadCorpora().filter(c => isCheckedOut(c) && (c.label === 'shell' || c.release));
     const ctx = loadScoring({ model: readModel() });
     const z = constant(ctx, 'Z_THRESHOLD');
     const key = ml.featureKey();

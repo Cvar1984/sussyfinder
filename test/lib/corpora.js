@@ -4,8 +4,10 @@
 // Extra .gitmodules keys, which git ignores: "family" (corpora held out
 // together in cross-validation), "subdir" (the part of the repository holding
 // samples), "exclude" (comma-separated folders under it that aren't samples of
-// that label, such as a backdoor collection inside a "benign" dataset) and
-// "benchmark" (part of the quick benchmark set).
+// that label, such as a backdoor collection inside a "benign" dataset),
+// "release = false" (benign code that isn't a release's own layout, such as a
+// dataset of many projects, so checksums.txt doesn't list it) and "benchmark"
+// (part of the quick benchmark set).
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -31,6 +33,7 @@ function loadCorpora() {
             name: m[2], path: s.path, label: m[1] === 'positive' ? 'shell' : 'benign',
             family: s.family || m[2], subdir: s.subdir || '', dir: path.join(ROOT, s.path, s.subdir || ''),
             exclude: (s.exclude || '').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(Boolean),
+            release: s.release !== 'false',
             commit: pinned.get(s.path), benchmark: s.benchmark === 'true',
         });
     }

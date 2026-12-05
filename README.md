@@ -409,7 +409,7 @@ To turn the model off, set `_ML_` to `false` (see [Configuration](#configuration
 
 The samples live in `test/corpora/`: webshell collections in `positive/` and legitimate frameworks and CMSs across many releases in `noise/`, one submodule each; `.gitmodules` lists them all. [`test/README.md`](test/README.md) maps the whole test tree.
 
-Every sample is a git submodule pinned to an exact commit. Its folder sets its label: `positive` is a shell, `noise` is legitimate code. In `.gitmodules`, a sample entry can also carry `family` (corpora held out together in cross-validation, such as every WordPress release), `subdir` (the part of a repository that holds samples) and `benchmark = true` (part of the quick benchmark set). Git ignores these extra keys; the test tooling reads them. The samples are:
+Every sample is a git submodule pinned to an exact commit. Its folder sets its label: `positive` is a shell, `noise` is legitimate code. In `.gitmodules`, a sample entry can also carry `family` (corpora held out together in cross-validation, such as every WordPress release), `subdir` (the part of a repository that holds samples), `exclude` (comma-separated folders under it that aren't samples of its label, such as a backdoor collection inside a dataset's "benign" half), `release = false` (legitimate code that isn't laid out as a release, so `checksums.txt` doesn't list it) and `benchmark = true` (part of the quick benchmark set). Git ignores these extra keys; the test tooling reads them. The samples are:
 
 * **Webshells:** public webshell collections, plus well-known standalone shells.
 * **Legitimate code:** frameworks and CMSs such as Laravel, Symfony, Drupal, Joomla, Magento, WordPress and Open Journal Systems, each across many releases from old to current. A project that keeps its core in a nested submodule (OJS and its `pkp-lib`) has that core added as a sample of its own, since samples are checked out without nested submodules.
@@ -419,10 +419,10 @@ Submodules aren't downloaded by a normal clone. Fetch what you need:
 ```bash
 test/run setup            # the benchmark set
 test/run setup --phtest   # the legacy PHP builds
-test/run setup --all      # every sample (many GB)
+test/run setup --all      # every sample (about 25 GB with git's data)
 ```
 
-Corpus submodules are marked `shallow`, so a corpus pinned to a branch tip downloads a single commit. Old releases pinned below the tip come with some history.
+Setup fetches one corpus at a time, only its pinned commit (depth 1), and for a corpus that is one folder of a repository, only that folder (a sparse checkout): 4shen/webshell is 8 GB checked out whole, but each of its two corpora is one folder of it.
 
 > **Warning:** the webshell corpora are real, working shells. They are only read and tokenized, never executed, but keep the checkout out of any web root. Inside a directory your web server runs PHP from, they are live backdoors.
 
@@ -432,6 +432,7 @@ Before training, the data is cleaned by:
 * removing `.htaccess` files
 * removing shell-collection files with no server code at all, such as README pages. A file counts as server code when it holds PHP or `main.php`'s `@foreign_code` rule sees ASP, JSP or Perl CGI in it; the benchmark uses the same test
 * removing files listed in [`test/corpora/not-shells.txt`](test/corpora/not-shells.txt): files that ship inside the webshell collections but aren't shells (libraries such as a bundled packer, configuration files, `phpinfo()` pages, include stubs). They are matched by MD5, so every copy is dropped from both training and the benchmark
+* leaving out each corpus's `exclude` folders: whole trees that a collection files under the wrong label, such as a webshell *detector*, framework console modules and bundled libraries in 4shen's shell half, and a backdoor collection and two deliberately vulnerable apps (DVWA, XVWA) in its benign half
 
 #### Accuracy
 
@@ -450,6 +451,7 @@ Things to keep in mind:
 * The score ranks files; it isn't a calibrated probability. A low score does not mean a file is safe.
 * The weights are public in `ml-model.json`, so a determined attacker can write a shell that scores low. The model is a second opinion beside the rules, not a replacement.
 * Every webshell comes from public collections, which lean towards older, well-known shells. There is no held-out set of new, unpublished shells.
+* WordPress's own code looks shell-like to the model: with WordPress held out of training, about 16% of its files score 0.8 or more. The shipped model trains on it, and a WordPress core file is [verified](#vendor-checksums) on a real site, but plugins and themes written in the same style get no such help.
 * ASP/JSP/CGI shells saved with a PHP name contain no PHP for either detector to read. The `@foreign_code` rule catches those instead.
 
 Options:
