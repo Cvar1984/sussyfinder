@@ -1035,3 +1035,75 @@
 	url = https://github.com/pkp/pkp-lib.git
 	shallow = true
 	family = ojs
+[submodule "test/corpora/positive/foxilabs-webshells"]
+	path = test/corpora/positive/foxilabs-webshells
+	url = https://github.com/foxilabs/webshells.git
+	family = foxilabs-webshells
+	shallow = true
+[submodule "test/corpora/positive/josexv1-wso-webshell"]
+	path = test/corpora/positive/josexv1-wso-webshell
+	url = https://github.com/Josexv1/wso-webshell.git
+	family = josexv1-wso-webshell
+	shallow = true
+[submodule "test/corpora/positive/wphackedhelp-php-backdoors"]
+	path = test/corpora/positive/wphackedhelp-php-backdoors
+	url = https://github.com/Wphackedhelp/PHP-backdoors.git
+	family = wphackedhelp-php-backdoors
+	shallow = true
+[submodule "test/corpora/noise/moodle"]
+	path = test/corpora/noise/moodle
+	url = https://github.com/moodle/moodle.git
+	family = moodle
+	shallow = true
+[submodule "test/corpora/noise/modx-revolution"]
+	path = test/corpora/noise/modx-revolution
+	url = https://github.com/modxcms/revolution.git
+	family = modx
+	shallow = true
+[submodule "test/corpora/noise/silverstripe-framework"]
+	path = test/corpora/noise/silverstripe-framework
+	url = https://github.com/silverstripe/silverstripe-framework.git
+	family = silverstripe
+	shallow = true
+[submodule "test/corpora/noise/humhub"]
+	path = test/corpora/noise/humhub
+	url = https://github.com/humhub/humhub.git
+	family = humhub
+	shallow = true
+[submodule "test/corpora/noise/cacti"]
+	path = test/corpora/noise/cacti
+	url = https://github.com/Cacti/cacti.git
+	family = cacti
+	shallow = true
+[submodule "test/corpora/noise/contao"]
+	path = test/corpora/noise/contao
+	url = https://github.com/contao/contao.git
+	family = contao
+	shallow = true
+[submodule "test/corpora/noise/owncloud-core"]
+	path = test/corpora/noise/owncloud-core
+	url = https://github.com/owncloud/core.git
+	family = owncloud
+	shallow = true
+[submodule "test/corpora/noise/nextcloud"]
+	path = test/corpora/noise/nextcloud
+	url = https://github.com/nextcloud/server.git
+	family = nextcloud
+	shallow = true
+[submodule "test/corpora/noise/zabbix"]
+	path = test/corpora/noise/zabbix
+	url = https://github.com/zabbix/zabbix.git
+	family = zabbix
+	shallow = true
+[submodule "test/corpora/positive/4shen-webshell"]
+	path = test/corpora/positive/4shen-webshell
+	url = https://github.com/4shen/webshell.git
+	family = 4shen-webshell
+	subdir = dataset/webshell_raw
+	shallow = true
+[submodule "test/corpora/noise/4shen-webshell-benign"]
+	path = test/corpora/noise/4shen-webshell-benign
+	url = https://github.com/4shen/webshell.git
+	family = 4shen-webshell-benign
+	subdir = dataset/benign
+	shallow = true
