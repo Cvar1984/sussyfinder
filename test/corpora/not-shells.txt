@@ -38,3 +38,10 @@ c64c54b9d258c4bb921cdae817c843b4  webshellpub-awsome/php/phpinfo.txt  # a phpinf
 4cd8ffff77c78381b5bc9586cd264055  tanjiti-webshell-sample/php/4cd8ffff77c78381b5bc9586cd264055.php  # b374k-family page layout: HTML/JS chrome, no execution of its own
 598bcd7d81ed18914807e4ffb441ab37  tanjiti-webshell-sample/php/598bcd7d81ed18914807e4ffb441ab37.php  # b374k-family page layout: HTML/JS chrome, no execution of its own
 ef3b2a636a4053264a3ff9db7009600e  tanjiti-webshell-sample/php/ef3b2a636a4053264a3ff9db7009600e.php  # b374k-family resources: packed icon/mime/bundle assets, returned not executed
+2ad2e89a044f82784a08f03105773aef  4shen-webshell/ysrc/webshell-sample-master/php/93542f1da65168cfd713c6b6d2290373951fdfb8.php  # echoes a line of text, nothing else
+3beefb00777a6bd04265b7d33c23efa9  4shen-webshell/darknesstiller/WebShells-master/otro.php  # empty PHP block
+e0459b1edf3669bce2311cdf2a80ba44  4shen-webshell/S9MF/S9MF-php-webshell-bypass-master/code/test.php  # echoes a line of text, nothing else
+b612b42f0f9613826a7f9071234a8c90  4shen-webshell/health901/webshell-master/config.php  # configuration of a shell kit (an array, no code)
+ce407ff5715c837d02b1aba7975bf512  4shen-webshell/health901/webshell-master/modules/php/script.php  # empty PHP block
+2c40d15aad6fd890cef1f40b3d74573c  4shen-webshell/health901/webshell-master/html/ajax.php  # a shell kit's view: echoes data its controller set, no execution of its own
+5ed4519f85790416246ed870e4827f27  josexv1-wso-webshell/adminer.php  # Adminer, a database admin tool (an admin utility)

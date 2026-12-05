@@ -1101,6 +1101,7 @@
 	family = 4shen-webshell
 	subdir = dataset/webshell_raw
 	shallow = true
+	exclude = 0xHJK/Samorodek/humhub-modules-webshell-master, 0xHJK/abcdlzy/webshell-manager-master, 0xHJK/backlion/webshell-master/php/PHP-Shell-Detector-master, 0xHJK/cunlin-yu/webshell-master/WebShell-master4/WebShell-master/Php/PHP-Shell-Detector-master, 0xHJK/danielmiessler/SecLists-master/Payloads/PHPInfo, 0xHJK/danielmiessler/SecLists-master/Payloads/Zip-Traversal, 0xHJK/dotcppfile/DAws-master/phpseclib - DAws, 0xHJK/hanzhibin/Webshell-master, 0xHJK/samdark/yii2-webshell-master, 0xHJK/tdifg/WebShell-master/Php/PHP-Shell-Detector-master, 0xHJK/xl7dev/WebShell-master/Php/PHP-Shell-Detector-master, Samorodek/humhub-modules-webshell-master, abcdlzy/webshell-manager-master, backlion/webshell-master/php/PHP-Shell-Detector-master, cunlin-yu/webshell-master/WebShell-master4/WebShell-master/Php/PHP-Shell-Detector-master, danielmiessler/SecLists-master/Payloads/PHPInfo, danielmiessler/SecLists-master/Payloads/Zip-Traversal, dotcppfile/DAws-master/phpseclib - DAws, hanzhibin/Webshell-master, samdark/yii2-webshell-master, tdifg/WebShell-master/Php/PHP-Shell-Detector-master, xl7dev/WebShell-master/Php/PHP-Shell-Detector-master
 [submodule "test/corpora/noise/4shen-webshell-benign"]
 	path = test/corpora/noise/4shen-webshell-benign
 	url = https://github.com/4shen/webshell.git
