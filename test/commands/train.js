@@ -205,8 +205,12 @@ async function train() {
     // The final model, on everything: written by --write, and scored on its own
     // training files for the scorecard's capacity line
     sets.push(pool.map(d => d.idx));
-    log(`training ${sets.length} models in parallel`);
-    const models = (await ml.trainParallel(packed, sets, { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden, seed: opts.seed })).map(ml.quantize);
+    // --ensemble K: K seeds per set, merged into one model (mergeEnsemble())
+    const K = opts.hidden ? opts.ensemble : 1, base = { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden };
+    log(`training ${sets.length * K} models in parallel`);
+    const trained = await ml.trainParallel(packed, sets.flatMap(set => Array(K).fill(set)),
+        sets.flatMap(() => Array.from({ length: K }, (_, k) => Object.assign({ seed: opts.seed + k }, base))));
+    const models = sets.map((_, i) => ml.quantize(ml.mergeEnsemble(trained.slice(i * K, i * K + K))));
     const unitFloor = constant(ctx, 'ML_UNIT_FLOOR');
     models.slice(0, opts.folds).forEach((model, f) => {
         const score = ml.scorerUnits(model, unitFloor);
@@ -233,7 +237,7 @@ async function train() {
         const m = finalModel;
         const file = { features: featureVersion, buckets, hidden: m.hidden, scales: m.scales, b1: m.b1, w2: m.w2, b2: m.b2, weights: m.weights };
         fs.writeFileSync(MODEL, JSON.stringify(file) + '\n');
-        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} buckets x ${m.hidden} hidden units, trained on ${pool.length} files, seed ${opts.seed})`);
+        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} buckets x ${m.hidden} hidden units, trained on ${pool.length} files, seed ${opts.seed}${K > 1 ? '..' + (opts.seed + K - 1) : ''})`);
     }
     return 0;
 }
@@ -257,6 +261,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         epochs: { type: 'string', help: 'training epochs (default: 30 mini-batch, or 400 full-batch with --hidden 0)' },
         hidden: { type: 'string', default: '16', help: 'hidden ReLU units (0: logistic regression, for comparison; main.php runs a hidden layer)' },
         seed: { type: 'string', default: '1', help: 'random seed of a hidden-layer model (initial weights, batch order)' },
+        ensemble: { type: 'string', default: '3', help: 'hidden-layer models per fold, seeds --seed and up, averaged into one model' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
@@ -270,7 +275,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     run(parsed) {
         args = parsed;
         opts = {
-            folds: parseInt(args.folds, 10), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10),
+            folds: parseInt(args.folds, 10), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10), ensemble: parseInt(args.ensemble, 10),
             cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
         };
         opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 30 : 400;

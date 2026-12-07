@@ -64,6 +64,18 @@ function jsTests() {
         for (let t = 0; t < 20; t++) assert(Math.abs(score(ml.decodeBits(hexOf(t))) - ctx.mlScore(hexOf(t), file)) < 1e-12, 'sample ' + t);
     });
 
+    test('an ensemble is one model whose logit is the mean of its members\'', () => {
+        const member = (seed, H) => ({ hidden: H, W1: Float32Array.from({ length: 2048 * H }, (_, i) => Math.sin(i * 12.9898 + seed) * 0.2),
+            b1: Array.from({ length: H }, (_, j) => Math.cos(j + seed) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1 + seed)), b2: seed / 10 });
+        const members = [member(1, 16), member(2, 16), member(3, 8)], merged = ml.quantize(ml.mergeEnsemble(members));
+        assert(merged.hidden === 40 && merged.weights.length === 2 * 2048 * 40, 'size');
+        const logit = p => Math.log(p / (1 - p)), scorers = members.map(m => ml.scorer(ml.quantize(m))), score = ml.scorer(merged);
+        for (let t = 0; t < 20; t++) {
+            const bits = ml.decodeBits(hexOf(t)), want = scorers.reduce((z, sc) => z + logit(sc(bits)), 0) / 3;
+            assert(Math.abs(logit(score(bits)) - want) < 1e-4, `sample ${t}: ${logit(score(bits))} vs ${want}`);
+        }
+    });
+
     test("trainer's scorerUnits equals main.php's mlScoreUnits() (per-unit max)", () => {
         const model = fakeModel();
         const ctx = loadScoring({ weights: {}, model });

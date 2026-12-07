@@ -119,6 +119,8 @@ $$
 
 A hidden layer lets features count together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express.
 
+The shipped layer is three networks trained from different random starts, placed side by side with their output weights averaged. One network's result depends on its start; the average doesn't, and catches more.
+
 A shell injected into a large legitimate file is diluted by the code around it, so each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
 
 $$

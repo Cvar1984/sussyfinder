@@ -347,12 +347,15 @@ function trainMlp({ bits, offsets, labels }, indices, { buckets, hidden: H, epoc
     return { hidden: H, W1, b1, W2, b2 };
 }
 
-/** Train one model per index list, each in its own worker thread, all at once */
+/**
+ * Train one model per index list, each in its own worker thread, all at once.
+ * `opts` is one options object for all, or an array with one per list.
+ */
 function trainParallel(packed, indexLists, opts) {
-    return Promise.all(indexLists.map(indices => new Promise((resolve, reject) => {
+    return Promise.all(indexLists.map((indices, i) => new Promise((resolve, reject) => {
         const shared = new Int32Array(new SharedArrayBuffer(indices.length * 4));
         shared.set(indices);
-        const worker = new Worker(__filename, { workerData: { packed, indices: shared, opts } });
+        const worker = new Worker(__filename, { workerData: { packed, indices: shared, opts: Array.isArray(opts) ? opts[i] : opts } });
         worker.once('message', resolve);
         worker.once('error', reject);
         worker.once('exit', code => { if (code) reject(new Error('training worker exited with ' + code)); });
@@ -362,6 +365,24 @@ if (!isMainThread && workerData && workerData.packed) {
     const o = workerData.opts;
     if (o.hidden > 0) parentPort.postMessage(trainMlp(workerData.packed, workerData.indices, o));
     else { const model = train(workerData.packed, workerData.indices, o); parentPort.postMessage(model, [model.w.buffer]); }
+}
+
+/**
+ * Hidden-layer models trained alike (different seeds) as one model whose
+ * output logit is the mean of theirs: the hidden units side by side, the
+ * output weights and bias averaged. main.php runs it like any other model.
+ */
+function mergeEnsemble(models) {
+    if (models.length === 1) return models[0];
+    const K = models.length, H = models.reduce((n, m) => n + m.hidden, 0), buckets = models[0].W1.length / models[0].hidden;
+    const W1 = new Float32Array(buckets * H), b1 = [], W2 = [];
+    let at = 0;
+    for (const m of models) {
+        for (let i = 0; i < buckets; i++) for (let j = 0; j < m.hidden; j++) W1[i * H + at + j] = m.W1[i * m.hidden + j];
+        for (let j = 0; j < m.hidden; j++) { b1.push(m.b1[j]); W2.push(m.W2[j] / K); }
+        at += m.hidden;
+    }
+    return { hidden: H, W1, b1, W2, b2: models.reduce((z, m) => z + m.b2, 0) / K };
 }
 
 /** int8 values as hex, two's complement */
@@ -423,5 +444,5 @@ function scorerUnits(model, floor) {
 
 module.exports = {
     CACHE_DIR, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    pack, train, trainMlp, trainParallel, quantize, scorer, scorerUnits,
+    pack, train, trainMlp, trainParallel, mergeEnsemble, quantize, scorer, scorerUnits,
 };

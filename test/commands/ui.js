@@ -8,7 +8,7 @@
 // a');alert(1);('.php. Then it serves it with `php -S` and scans it.
 const fs = require('fs');
 const path = require('path');
-const { MAIN } = require('../lib/paths');
+const { MAIN, MODEL } = require('../lib/paths');
 const { loadCorpora, corpus } = require('../lib/corpora');
 const { tempDir } = require('../lib/cleanup');
 const { sleep, md5 } = require('../lib/util');
@@ -37,7 +37,9 @@ function buildSandbox(box) {
     if (!page.startsWith('<?php')) throw new Error('main.php no longer starts with <?php');
     // Vendor checksums from a local list naming one copied WordPress file
     const checksums = path.join(box, 'checksums.txt');
-    page = "<?php define('_WHITELIST_', false); define('_BLACKLIST_', false); define('_CHECKSUMS_URL_', " + phpString(checksums) + ");" + page.slice('<?php'.length);
+    // The local model, not the published one, so the page scores with what is being tested
+    page = "<?php define('_WHITELIST_', false); define('_BLACKLIST_', false); define('_CHECKSUMS_URL_', " + phpString(checksums) + "); " +
+        "define('_ML_MODEL_URL_', " + phpString(MODEL) + ");" + page.slice('<?php'.length);
     fs.writeFileSync(path.join(box, 'www', 'main.php'), page);
     // The same page with small listing pages, several batches at once, a
     // short table and an early switch to "Only Anomalies" (testPagedParallel())
@@ -80,8 +82,10 @@ async function testScanAndCharts() {
 }
 
 async function testBrushSelection(total) {
-    const r = await focusChart(0); // brush the high-rule-score band of the Threat Matrix
-    await mouse('mousePressed', r.x + 72, r.y + 31); await mouse('mouseMoved', r.x + r.w - 31, r.y + 120); await mouse('mouseReleased', r.x + r.w - 31, r.y + 120);
+    // brush the high-rule-score band of the Threat Matrix, out past the right
+    // edge of the plot: files the model is sure of sit on it (ML score 1)
+    const r = await focusChart(0);
+    await mouse('mousePressed', r.x + 72, r.y + 31); await mouse('mouseMoved', r.x + r.w - 10, r.y + 120); await mouse('mouseReleased', r.x + r.w - 10, r.y + 120);
     await sleep(300);
     const sel = await selectionSize(), rows = await tableRows();
     check('drag-select on Threat Matrix selects files', sel > 0 && sel < total, sel + ' of ' + total);
