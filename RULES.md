@@ -59,6 +59,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 - Above the critical bar the rule score counts logarithmically (`rulePoints()`, `RULE_SPREAD`), so the order of critical files follows the model instead of file size. It changes no flag; sizing the rules by token count was not used, because it would hide shells injected into big files.
 - Per-unit ML scoring counts a unit only when it clears `ML_UNIT_FLOOR` alone; ungated, odd benign functions flood the results. Retraining on units and shredding the whole body into windows were worse.
 - The model has one hidden layer (`test/run train --hidden`): logistic regression underfit even its own training files. It ships as an ensemble (`--ensemble`): a single network's quality swung with its random seed, three averaged were better and steadier, five added nothing. Wider layers, more buckets and extra features (string values naming a function, request data reaching a sink, token trigrams) gained nothing within seed noise. Thirty-odd WordPress plugins and themes as extra benign corpora didn't either, and made results swing more between seeds.
+- The corpus grew again with nine more shell collections, and eight further application families pinned at their newest tips plus an old release each; whole-family folds held detection at its old level over the larger world. Third-party trees vendored inside a shell are excluded per corpus (`exclude`), as slopShell's bundled Faker was.
 - `--augment` trades standalone shells for injected ones; off by default.
 - A feature change needs an `ML_FEATURE_VERSION` bump, which makes older installs refuse the model; small gains don't justify it.
 - Training scores each corpus alone, so site-level signals (entropy Z, folder bonuses) look useless there. Judge them on a real site's distribution.
@@ -68,7 +69,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 - No login (owner's call); the CSRF header is the only request check.
 
 ## Known limits
-
+- Multi-megabyte obfuscated shells (the big Alfa builds) can crash PHP's tokenizer during feature extraction; they are skipped, not scored.
 - Charts draw every file, which gets slow on very large sites.
 
 ## Style

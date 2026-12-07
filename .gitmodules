@@ -195,7 +195,7 @@
 	family = craft
 [submodule "test/corpora/noise/dokuwiki"]
 	path = test/corpora/noise/dokuwiki
-	url = https://github.com/dokuwiki/dokuwiki.git
+	url = https://github.com/splitbrain/dokuwiki.git
 	shallow = true
 	family = dokuwiki
 [submodule "test/corpora/noise/dolibarr"]
@@ -1085,11 +1085,6 @@
 	url = https://github.com/owncloud/core.git
 	family = owncloud
 	shallow = true
-[submodule "test/corpora/noise/nextcloud"]
-	path = test/corpora/noise/nextcloud
-	url = https://github.com/nextcloud/server.git
-	family = nextcloud
-	shallow = true
 [submodule "test/corpora/noise/zabbix"]
 	path = test/corpora/noise/zabbix
 	url = https://github.com/zabbix/zabbix.git
@@ -1110,3 +1105,120 @@
 	shallow = true
 	exclude = bartblaze/PHP-backdoors-master, ethicalhack3r/DVWA-master, s4n7h0/xvwa-master
 	release = false
+[submodule "test/corpora/positive/wso-ng"]
+	path = test/corpora/positive/wso-ng
+	url = https://github.com/aels/wso-ng.git
+	family = wso-ng
+[submodule "test/corpora/positive/s0md3v-nano"]
+	path = test/corpora/positive/s0md3v-nano
+	url = https://github.com/s0md3v/nano.git
+	family = s0md3v-nano
+[submodule "test/corpora/positive/slopshell"]
+	path = test/corpora/positive/slopshell
+	url = https://github.com/oldkingcone/slopShell.git
+	family = slopshell
+	exclude = lib/vendor
+[submodule "test/corpora/positive/gel4y-decode"]
+	path = test/corpora/positive/gel4y-decode
+	url = https://github.com/AabyssZG/Gel4y-Mini-Shell-Backdoor-Decode.git
+	family = gel4y-decode
+[submodule "test/corpora/positive/indoxploit-shell"]
+	path = test/corpora/positive/indoxploit-shell
+	url = https://github.com/0xAsuka/indoxploit-shell.git
+	family = indoxploit-shell
+[submodule "test/corpora/positive/securitynotfound"]
+	path = test/corpora/positive/securitynotfound
+	url = https://github.com/Archive-Puma/SecurityNotFound.git
+	family = securitynotfound
+[submodule "test/corpora/positive/daws"]
+	path = test/corpora/positive/daws
+	url = https://github.com/dotcppfile/DAws.git
+	family = daws
+[submodule "test/corpora/positive/sagsooz-bypass"]
+	path = test/corpora/positive/sagsooz-bypass
+	url = https://github.com/sagsooz/Webshell-bypass.git
+	family = sagsooz-bypass
+[submodule "test/corpora/positive/rome-webshell"]
+	path = test/corpora/positive/rome-webshell
+	url = https://github.com/Caesarovich/rome-webshell.git
+	family = rome-webshell
+[submodule "test/corpora/noise/moodle-v2.9.0"]
+	path = test/corpora/noise/moodle-v2.9.0
+	url = https://github.com/moodle/moodle.git
+	family = moodle
+[submodule "test/corpora/noise/modx-revolution-v2.8.2-pl"]
+	path = test/corpora/noise/modx-revolution-v2.8.2-pl
+	url = https://github.com/modxcms/revolution.git
+	family = modx-revolution
+[submodule "test/corpora/noise/silverstripe-framework-3.0.0"]
+	path = test/corpora/noise/silverstripe-framework-3.0.0
+	url = https://github.com/silverstripe/silverstripe-framework.git
+	family = silverstripe-framework
+[submodule "test/corpora/noise/humhub-v0.20.0"]
+	path = test/corpora/noise/humhub-v0.20.0
+	url = https://github.com/humhub/humhub.git
+	family = humhub
+[submodule "test/corpora/noise/cacti-1.1.0"]
+	path = test/corpora/noise/cacti-1.1.0
+	url = https://github.com/Cacti/cacti.git
+	family = cacti
+[submodule "test/corpora/noise/contao-4.4.0"]
+	path = test/corpora/noise/contao-4.4.0
+	url = https://github.com/contao/contao.git
+	family = contao
+[submodule "test/corpora/noise/owncloud-core-v7.0.0"]
+	path = test/corpora/noise/owncloud-core-v7.0.0
+	url = https://github.com/owncloud/core.git
+	family = owncloud-core
+[submodule "test/corpora/noise/zabbix-6.0.0"]
+	path = test/corpora/noise/zabbix-6.0.0
+	url = https://github.com/zabbix/zabbix.git
+	family = zabbix
+[submodule "test/corpora/noise/suitecrm-v7.0.1"]
+	path = test/corpora/noise/suitecrm-v7.0.1
+	url = https://github.com/salesagility/SuiteCRM.git
+	family = suitecrm
+[submodule "test/corpora/noise/mautic"]
+	path = test/corpora/noise/mautic
+	url = https://github.com/mautic/mautic.git
+	family = mautic
+[submodule "test/corpora/noise/mautic-2.0.0"]
+	path = test/corpora/noise/mautic-2.0.0
+	url = https://github.com/mautic/mautic.git
+	family = mautic
+[submodule "test/corpora/noise/freshrss-1.1.0"]
+	path = test/corpora/noise/freshrss-1.1.0
+	url = https://github.com/FreshRSS/FreshRSS.git
+	family = freshrss
+[submodule "test/corpora/noise/kanboard-v1.2.29"]
+	path = test/corpora/noise/kanboard-v1.2.29
+	url = https://github.com/kanboard/kanboard.git
+	family = kanboard
+[submodule "test/corpora/noise/espocrm"]
+	path = test/corpora/noise/espocrm
+	url = https://github.com/espocrm/espocrm.git
+	family = espocrm
+[submodule "test/corpora/noise/espocrm-5.0.0"]
+	path = test/corpora/noise/espocrm-5.0.0
+	url = https://github.com/espocrm/espocrm.git
+	family = espocrm
+[submodule "test/corpora/noise/bookstack"]
+	path = test/corpora/noise/bookstack
+	url = https://github.com/BookStackApp/BookStack.git
+	family = bookstack
+[submodule "test/corpora/noise/boltcms"]
+	path = test/corpora/noise/boltcms
+	url = https://github.com/bolt/bolt.git
+	family = boltcms
+[submodule "test/corpora/noise/dokuwiki-2020-07-29"]
+	path = test/corpora/noise/dokuwiki-2020-07-29
+	url = https://github.com/splitbrain/dokuwiki.git
+	family = dokuwiki
+[submodule "test/corpora/noise/bookstack-v21.12.5"]
+	path = test/corpora/noise/bookstack-v21.12.5
+	url = https://github.com/BookStackApp/BookStack.git
+	family = bookstack
+[submodule "test/corpora/noise/boltcms-v3.4.9"]
+	path = test/corpora/noise/boltcms-v3.4.9
+	url = https://github.com/bolt/bolt.git
+	family = boltcms
