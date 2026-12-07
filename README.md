@@ -31,12 +31,12 @@ flowchart LR
     subgraph Server [main.php on the host]
         L[listFiles] -.-> B
         P[process: read, hash,<br>tokenize, extract features] -.-> C
-        N[(Downloads: blacklist, whitelist,<br>checksums, ML model)] --> P
+        N[(Downloads: blacklist, whitelist,<br>ML model)] --> P
     end
 ```
 
 1. **List.** The server walks the directory and returns the files whose names match `$pattern`, a page at a time, so a big site never runs into the host's time limit.
-2. **Process.** Batches of files go back to the server, several at once. For each file it computes the MD5, skips whitelisted files and files identical to an official release, deletes blacklisted ones, and extracts the byte entropy, the matched needles and structural signals, and the ML feature bitmaps.
+2. **Process.** Batches of files go back to the server, several at once. For each file it computes the MD5, skips whitelisted files, deletes blacklisted ones, and extracts the byte entropy, the matched needles and structural signals, and the ML feature bitmaps.
 3. **Score.** The browser turns each row into a threat score (rules plus ML points), then, once every file is in, compares each file with the rest of the site.
 4. **Review.** The worst files come first; badges say why each one is listed.
 
@@ -44,11 +44,11 @@ Everything a scan needs is in `main.php`, in numbered sections:
 
 | Section | Role |
 |---|---|
-| 1. Configuration | settings, `$pattern`, needles (`$tokenTiers`), how they combine (`$tokenRoles`), checksum sources |
+| 1. Configuration | settings, `$pattern`, needles (`$tokenTiers`), how they combine (`$tokenRoles`) |
 | 2. Compatibility | one place for every PHP version and host difference |
 | 3. Helpers | request input, file deletion, warnings |
 | 4. Detection engine | listing, tokenizer, needle matching, structural signals, entropy, ML features |
-| 5. Network | downloads, the cache, hash lists, checksums, the model, MHR |
+| 5. Network | downloads, the cache, hash lists, the model, MHR |
 | 6. Actions | the AJAX endpoints: `scan`, `process`, `mhr_check`, `mhr_unlink`, `clear_cache` |
 | 7. Bootstrap | runs the request |
 | 8. Page | HTML, the scoring block and the interface |
@@ -58,7 +58,6 @@ The repository:
 ```
 main.php           the scanner
 ml-model.json      model weights, downloaded by every install
-checksums.txt      release-file checksums, downloaded by every install
 whitelist.txt      known-good MD5s
 blacklist.txt      known-bad MD5s
 screenshots/       images for this file
@@ -69,7 +68,7 @@ test/              tests, benchmark and model training (test/README.md)
 
 ```mermaid
 flowchart TD
-    F[File] --> W{Whitelisted or an<br>official release file?}
+    F[File] --> W{Whitelisted?}
     W -- yes --> SK[Skipped]
     W -- no --> T
     T[Matched needles and signals] --> R[Rule score]
@@ -194,10 +193,10 @@ Press <kbd>/</kbd> to search and <kbd>Esc</kbd> to clear; the **?** button lists
 
 `near:is:blacklisted -is:blacklisted` shows what else an intruder dropped or edited. A time shared by a large part of the site (a deploy or a restore) says nothing and is skipped; the box's tooltip says so.
 
-## Hash lists, checksums and the model
+## Hash lists and the model
 
-* **Whitelist:** known-good MD5s, skipped. **Blacklist:** known-bad MD5s, deleted. Both come from this repository; contributions to the blacklist should include the file.
-* **Vendor checksums:** a file identical to an official release file is skipped like a whitelisted one, unless the blacklist names it. WordPress core and wordpress.org plugin checksums come from WordPress's APIs; `checksums.txt` covers release files of other projects that the scanner comes near flagging. A path must end the way it does in the release, and changing one byte changes the MD5, so a shell can't hide behind a checksum. An official release that was itself backdoored is skipped too; set `_CHECKSUMS_` to `false` for a full audit.
+* **Whitelist:** known-good MD5s, skipped, even when the blacklist names them too. It includes the files of official releases that the scanner would come near flagging (`test/run whitelist`). Changing one byte changes the MD5, so a shell can't hide behind it, but an official release that was itself backdoored is skipped too; set `_WHITELIST_` to `false` for a full audit.
+* **Blacklist:** known-bad MD5s, deleted. Both lists come from this repository; contributions to the blacklist should include the file.
 * **ML model:** `ml-model.json` is downloaded like the lists, so a retrain reaches every install. A model trained for a different feature version (`ML_FEATURE_VERSION`), or in a format an older `main.php` doesn't read, is refused with a warning and ML scoring is off until `main.php` is updated.
 
 Downloads use verified TLS, because the blacklist deletes files. They are kept in a private cache folder until **Refresh lists** clears it; on shared hosting a cache folder that another account could write to is refused.
@@ -237,9 +236,8 @@ define('_ML_MODEL_URL_', '/srv/ml-model.json'); // local copy of the model
 
 | Setting | Meaning |
 |---|---|
-| `_WHITELIST_`, `_BLACKLIST_`, `_CHECKSUMS_`, `_ML_`, `_MHR_` | turn a feature on or off |
-| `_WHITELIST_URL_`, `_BLACKLIST_URL_`, `_CHECKSUMS_URL_`, `_ML_MODEL_URL_` | where each download comes from: a URL or a local file |
-| `_WP_CORE_CHECKSUMS_URL_`, `_WP_PLUGIN_CHECKSUMS_URL_` | WordPress checksum API templates (`{version}`, `{locale}`, `{slug}`) |
+| `_WHITELIST_`, `_BLACKLIST_`, `_ML_`, `_MHR_` | turn a feature on or off |
+| `_WHITELIST_URL_`, `_BLACKLIST_URL_`, `_ML_MODEL_URL_` | where each download comes from: a URL or a local file |
 | `_MHR_URL_`, `_MHR_USER_`, `_MHR_PASS_` | Malware Hash Registry endpoint and account |
 | `TIME_LIMIT`, `HTTP_CONNECT_TIMEOUT`, `HTTP_TIMEOUT` | request and download time limits |
 | `LIST_PAGE_FILES` | files per listing page; `0` lists everything at once |
@@ -249,13 +247,13 @@ define('_ML_MODEL_URL_', '/srv/ml-model.json'); // local copy of the model
 | `CACHE_DIR` | download cache folder; `''` turns the cache off |
 | `MHR_BATCH`, `LONG_LINE_BYTES`, `HALT_PAYLOAD_BYTES` | MHR batch size and two signal thresholds |
 
-Next to the settings: `$pattern` (which file names are scanned), `$tokenTiers` (needle weights), `$tokenRoles` (how needles combine) and `$checksumSources` (where vendor checksums come from). The page reads all of them from the server.
+Next to the settings: `$pattern` (which file names are scanned), `$tokenTiers` (needle weights) and `$tokenRoles` (how needles combine). The page reads all of them from the server.
 
 ## Guide
 
 ### What you need
 
-* PHP 4.3 or later with the tokenizer (built in on almost every PHP). PHP 5.2+ with OpenSSL for MHR lookups and WordPress checksums.
+* PHP 4.3 or later with the tokenizer (built in on almost every PHP). PHP 5.2+ with OpenSSL for MHR lookups.
 * A web server, or PHP's built-in server (`php -S`, PHP 5.4+).
 * A current browser.
 * Read access to the files to scan, and write access to delete blacklisted ones.
@@ -329,12 +327,11 @@ XAMPP, WampServer and Laragon work too: put `main.php` in their web root (`htdoc
 
 ### Offline hosts
 
-Download `whitelist.txt`, `blacklist.txt`, `checksums.txt` and `ml-model.json` from this repository, copy them to the host, and point the URL settings at them:
+Download `whitelist.txt`, `blacklist.txt` and `ml-model.json` from this repository, copy them to the host, and point the URL settings at them:
 
 ```php
 define('_WHITELIST_URL_', '/srv/sussyfinder/whitelist.txt');
 define('_BLACKLIST_URL_', '/srv/sussyfinder/blacklist.txt');
-define('_CHECKSUMS_URL_', '/srv/sussyfinder/checksums.txt');
 define('_ML_MODEL_URL_', '/srv/sussyfinder/ml-model.json');
 define('_MHR_', false);
 ```
@@ -347,7 +344,7 @@ define('_MHR_', false);
 * **Charts:** drag a box on the Threat Matrix or Entropy chart, or click timeline bars (Ctrl or ⌘ adds), to select files; <kbd>Esc</kbd> clears the selection.
 * **Copy** puts every file the table shows on the clipboard, with its details.
 * **MHR SCAN** asks Team Cymru's Malware Hash Registry about every hash and deletes the files it confirms, after the server checks each file's current hash.
-* **Refresh lists** clears the download cache, so the next scan pulls the latest lists and checksums, and offers to reload the page for the latest model.
+* **Refresh lists** clears the download cache, so the next scan pulls the latest lists, and offers to reload the page for the latest model.
 
 ### After a hit
 

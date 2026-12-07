@@ -1,13 +1,13 @@
-// `test/run checksums`: builds checksums.txt, the release-file part of
-// main.php's vendor checksums (checksumVerified()). A file byte-identical to
-// one of these, at a path ending in the same place in its release, is skipped
-// like a whitelisted one.
+// `test/run whitelist`: adds release files to whitelist.txt, so main.php skips
+// them. A file byte-identical to one an official release ships is the
+// vendor's code.
 //
-// Only release files the scanner comes near flagging are listed (flagged, or
-// a threat score of at least --min-score), which keeps the list small enough
-// to download per scan; every other release file isn't flagged anyway.
-// Never listed: an MD5 that also occurs in a webshell corpus or in
+// Only release files the scanner comes near flagging are added (flagged, or
+// a threat score of at least --min-score); every other release file isn't
+// flagged anyway, and the list stays small enough to download per scan.
+// Never added: an MD5 that also occurs in a webshell corpus or in
 // blacklist.txt, so a shell kit bundling a release file stays flagged.
+// Existing entries are kept.
 const fs = require('fs');
 const path = require('path');
 const { ROOT } = require('../lib/paths');
@@ -15,7 +15,7 @@ const { loadCorpora, isCheckedOut, corpusRows } = require('../lib/corpora');
 const { loadScoring, constant, readModel } = require('../lib/scanner');
 const ml = require('../lib/ml');
 
-const OUT = path.join(ROOT, 'checksums.txt');
+const OUT = path.join(ROOT, 'whitelist.txt');
 
 async function build(minScore) {
     const corpora = loadCorpora().filter(c => isCheckedOut(c) && (c.label === 'shell' || c.release));
@@ -23,7 +23,7 @@ async function build(minScore) {
     const z = constant(ctx, 'Z_THRESHOLD');
     const key = ml.featureKey();
     const shellMd5 = new Set(fs.readFileSync(path.join(ROOT, 'blacklist.txt'), 'utf8').split('\n').map(l => l.trim().toLowerCase()).filter(Boolean));
-    const listed = new Map(); // "md5 path" => line
+    const listed = new Map(); // md5 => family
     let benign = 0;
     for (const c of corpora) {
         const rows = corpusRows(c, await ml.extractCorpus(c, key));
@@ -33,44 +33,44 @@ async function build(minScore) {
         }
         benign += rows.length;
         ctx.analyzeData(rows.map(ctx.withMlScore), z).forEach(d => {
-            if (!/^[0-9a-f]{32}$/.test(d.md5) || /\s/.test(c.family) || /[\r\n]/.test(d.path)) return;
-            if (d.isAnomaly || d.threatScore >= minScore) listed.set(d.md5 + ' ' + d.path, `${d.md5} ${c.family} ${d.path}`);
+            if (/^[0-9a-f]{32}$/.test(d.md5) && (d.isAnomaly || d.threatScore >= minScore)) listed.set(d.md5, c.family);
         });
     }
-    const lines = [...listed.values()].filter(l => !shellMd5.has(l.slice(0, 32))).sort();
-    return { lines, dropped: listed.size - lines.length, benign, corpora: corpora.filter(c => c.label !== 'shell').length };
+    const found = new Map([...listed].filter(([md5]) => !shellMd5.has(md5)));
+    return { found, dropped: listed.size - found.size, benign, corpora: corpora.filter(c => c.label !== 'shell').length };
 }
 
 module.exports = {
-    name: 'checksums',
-    summary: 'build checksums.txt (release files main.php skips); --write saves it',
+    name: 'whitelist',
+    summary: 'add release files main.php would come near flagging to whitelist.txt; --write saves it',
     about: `
 Scores every file of the checked-out benign corpora (the releases under
-test/corpora/noise/) with the shipped rules and model, and lists the ones that
-are flagged or score at least --min-score as "<md5> <family> <path in the
-release>". main.php downloads the list and skips a file when its
-MD5 matches and its path ends with the listed one. An MD5 found in a webshell
-corpus or blacklist.txt is never listed.
+test/corpora/noise/) with the shipped rules and model, and adds the MD5s of
+the ones that are flagged or score at least --min-score to whitelist.txt.
+An MD5 found in a webshell corpus or blacklist.txt is never added; entries
+already in the list are kept.
 
 Rerun with --write after retraining the model or changing the rules, since
 which release files come near the anomaly bar depends on both.`,
     options: {
-        'min-score': { type: 'string', default: '4', help: 'also list release files scoring at least this' },
-        write: { type: 'boolean', help: 'write checksums.txt' },
+        'min-score': { type: 'string', default: '4', help: 'also add release files scoring at least this' },
+        write: { type: 'boolean', help: 'write whitelist.txt' },
     },
-    examples: ['test/run checksums', 'test/run checksums --write'],
+    examples: ['test/run whitelist', 'test/run whitelist --write'],
     async run(args) {
         const minScore = parseFloat(args['min-score']);
-        const { lines, dropped, benign, corpora } = await build(minScore);
+        const { found, dropped, benign, corpora } = await build(minScore);
+        const old = fs.readFileSync(OUT, 'utf8').split('\n').map(l => l.trim().toLowerCase()).filter(Boolean);
+        const merged = [...new Set(old.concat([...found.keys()]))].sort();
         const families = new Map();
-        lines.forEach(l => { const f = l.split(' ')[1]; families.set(f, (families.get(f) || 0) + 1); });
-        const bytes = lines.reduce((n, l) => n + l.length + 1, 0);
-        console.log(`${lines.length} release files listed (flagged or score >= ${minScore}) of ${benign} in ${corpora} corpora, ` +
-            `${families.size} families, ${(bytes / 1048576).toFixed(2)} MB; ${dropped} left out because the MD5 is also a shell or blacklisted`);
-        console.log('most listed: ' + [...families].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([f, n]) => `${f} ${n}`).join(', '));
+        found.forEach(f => families.set(f, (families.get(f) || 0) + 1));
+        console.log(`${found.size} release files found (flagged or score >= ${minScore}) of ${benign} in ${corpora} corpora, ` +
+            `${families.size} families; ${dropped} left out because the MD5 is also a shell or blacklisted`);
+        console.log('most found: ' + [...families].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([f, n]) => `${f} ${n}`).join(', '));
+        console.log(`whitelist.txt: ${old.length} entries, ${merged.length - old.length} new`);
         if (args.write) {
-            fs.writeFileSync(OUT, lines.join('\n') + '\n');
-            console.log('wrote checksums.txt');
+            fs.writeFileSync(OUT, merged.join('\n') + '\n');
+            console.log('wrote whitelist.txt');
         }
         return 0;
     },

@@ -57,22 +57,18 @@ function settingDefault($name, $value)
 settingDefault('_WHITELIST_', true);    // skip files whose MD5 is on the known-good list
 settingDefault('_BLACKLIST_', true);    // delete files whose MD5 is on the known-bad list
 settingDefault('_MHR_', true);          // Team Cymru Malware Hash Registry lookups
-settingDefault('_CHECKSUMS_', true);    // skip files identical to an official release, like whitelisted ones
 settingDefault('_ML_', true);           // ML second opinion; false skips its feature extraction (~40% less analysis time)
 settingDefault('_MHR_USER_', '');       // MHR account; the page can also send one
 settingDefault('_MHR_PASS_', '');
 
-// Where the lists, the checksums and the ML weights come from (http(s) URLs or local files)
+// Where the lists and the ML weights come from (http(s) URLs or local files)
 settingDefault('_REPO_RAW_', 'https://raw.githubusercontent.com/Cvar1984/sussyfinder/main/');
 settingDefault('_WHITELIST_URL_', _REPO_RAW_ . 'whitelist.txt');
 settingDefault('_BLACKLIST_URL_', _REPO_RAW_ . 'blacklist.txt');
-settingDefault('_CHECKSUMS_URL_', _REPO_RAW_ . 'checksums.txt');
-settingDefault('_WP_CORE_CHECKSUMS_URL_', 'https://api.wordpress.org/core/checksums/1.0/?version={version}&locale={locale}');
-settingDefault('_WP_PLUGIN_CHECKSUMS_URL_', 'https://downloads.wordpress.org/plugin-checksums/{slug}/{version}.json');
 settingDefault('_ML_MODEL_URL_', _REPO_RAW_ . 'ml-model.json');
 settingDefault('_MHR_URL_', 'https://hash.cymru.com/v2/submitHashes');
 
-// Downloaded lists, checksums and the ML model are kept here until deleted (the page's
+// Downloaded lists and the ML model are kept here until deleted (the page's
 // "Refresh lists" button, or removing the folder): a folder of this install's own in the
 // system temp folder (tempDir()); '' or no usable temp folder: no cache
 settingDefault('CACHE_DIR', tempDir() === false ? '' : tempDir() . '/sussyfinder-' . substr(md5(__FILE__), 0, 12));
@@ -185,37 +181,6 @@ $tokenRoles = array(
     'highlight'   => array('eval', 'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'assert', '@assert_exec', 'create_function',
         'pcntl_exec', '@com_exec', '`', '@input_call', '@preg_e', '@callback_exec', '@concat_name', '@halt_payload', 'base64_decode', 'str_rot13', 'bin2hex',
         'hex2bin', 'gzinflate', 'gzuncompress', '$_files', '$auth_pass', '$password', '$pass', '$SISTEMIT_COM_ENC'),
-);
-
-// Vendor checksums (checksumVerified()): installs whose release publishes an
-// MD5 per file. 'root' is a file every install has, relative to its root;
-// 'within' the part of the install a manifest covers, {slug} standing for one
-// directory name; 'vars' come from a pattern's first group in a file under
-// the root, or from a header field of the item's main file ('header', in the
-// .php that also has 'requires'), 'default' standing in when absent and
-// tried as a fallback; 'url' and 'label' use them as {name}; the manifest is
-// JSON whose 'files' key maps paths to an MD5 or to {"md5": one or a list}.
-// Releases with no published checksums are in checksums.txt (_CHECKSUMS_URL_).
-$checksumSources = array(
-    array(
-        'label'  => 'WordPress {version} core',
-        'root'   => 'wp-includes/version.php',
-        'within' => '',
-        'vars'   => array(
-            'version' => array('file' => 'wp-includes/version.php', 'pattern' => '/\$wp_version\s*=\s*[\'"]([^\'"]+)[\'"]/'),
-            'locale'  => array('file' => 'wp-includes/version.php', 'pattern' => '/\$wp_local_package\s*=\s*[\'"]([^\'"]+)[\'"]/', 'default' => 'en_US'),
-        ),
-        'url'    => _WP_CORE_CHECKSUMS_URL_,
-        'files'  => 'checksums',
-    ),
-    array(
-        'label'  => 'WordPress.org plugin {slug} {version}',
-        'root'   => 'wp-includes/version.php',
-        'within' => 'wp-content/plugins/{slug}/',
-        'vars'   => array('version' => array('header' => 'Version', 'requires' => 'Plugin Name')),
-        'url'    => _WP_PLUGIN_CHECKSUMS_URL_,
-        'files'  => 'files',
-    ),
 );
 
 // =============================================================================
@@ -1436,8 +1401,7 @@ function featureRow($path, $fields)
 /**
  * Analyse readable files into feature rows: token matching, structural
  * signals, entropy, ML features, list membership and duplicate-of. Files
- * whose MD5 is whitelisted are left out, and with $skipVerified so are files
- * identical to an official release (checksumVerified()) unless blacklisted.
+ * whose MD5 is whitelisted are left out.
  * Deleting blacklisted files is the caller's business (actionProcess()).
  *
  * @param array $paths
@@ -1446,11 +1410,9 @@ function featureRow($path, $fields)
  * @param array $tokenNeedles
  * @param array $localSeen md5 => first path seen with it; read and updated in place
  * @param bool $withMl compute ml_features (default: when _ML_ is on)
- * @param bool $skipVerified leave out release files (off for the corpora's
- *  rows, which must not depend on the network)
  * @return array feature rows
  */
-function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenNeedles, &$localSeen, $withMl = null, $skipVerified = false)
+function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenNeedles, &$localSeen, $withMl = null)
 {
     if ($withMl === null) {
         $withMl = _ML_;
@@ -1471,9 +1433,6 @@ function scanReadablePaths($paths, $whitelistMD5Sums, $blacklistMD5Sums, $tokenN
         }
         $md5 = md5($content);
         if (isset($whitelistMD5Sums[$md5])) {
-            continue;
-        }
-        if ($skipVerified && !isset($blacklistMD5Sums[$md5]) && checksumVerified($filePath, $md5) !== false) {
             continue;
         }
 
@@ -1541,7 +1500,7 @@ function httpRequest($url, $body = null, $headers = array())
         if (defined('CURL_HTTP_VERSION_1_1')) {
             $options[CURLOPT_HTTP_VERSION] = constant('CURL_HTTP_VERSION_1_1');
         }
-        if (defined('CURLOPT_ENCODING')) { // '' asks for every encoding this cURL can decode (gzip: ~1/3 of checksums.txt)
+        if (defined('CURLOPT_ENCODING')) { // '' asks for every encoding this cURL can decode (gzip: ~1/3 of the whitelist)
             $options[constant('CURLOPT_ENCODING')] = '';
         }
         if ($body !== null) {
@@ -1671,11 +1630,10 @@ function cacheDirIsOwn($path)
 }
 
 /**
- * A cached download: its text, null when it was kept as missing (a 404),
- * false when it isn't cached.
+ * A cached download: its text, or false when it isn't cached.
  *
  * @param string $url
- * @return string|null|false
+ * @return string|false
  */
 function cacheLoad($url)
 {
@@ -1683,20 +1641,17 @@ function cacheLoad($url)
     if ($dir === false) {
         return false;
     }
-    $file = $dir . '/' . md5($url);
-    if (@is_file($file . '.missing')) {
-        return null;
-    }
-    $text = @is_file($file . '.cache') ? @file_get_contents($file . '.cache') : false;
+    $file = $dir . '/' . md5($url) . '.cache';
+    $text = @is_file($file) ? @file_get_contents($file) : false;
     return is_string($text) ? $text : false;
 }
 
 /**
- * Keep a download (null: keep it as missing). Written to a temporary file
- * and renamed, so a batch running alongside never reads half of it.
+ * Keep a download. Written to a temporary file and renamed, so a batch
+ * running alongside never reads half of it.
  *
  * @param string $url
- * @param string|null $text
+ * @param string $text
  * @return void
  */
 function cacheStore($url, $text)
@@ -1705,13 +1660,13 @@ function cacheStore($url, $text)
     if ($dir === false) {
         return;
     }
-    $file = $dir . '/' . md5($url) . ($text === null ? '.missing' : '.cache');
+    $file = $dir . '/' . md5($url) . '.cache';
     $tmp = $dir . '/' . md5($url) . '.' . getmypid() . '.tmp';
     $fp = @fopen($tmp, 'wb');
     if (!$fp) {
         return;
     }
-    $ok = $text === null || fwrite($fp, $text) === strlen($text);
+    $ok = fwrite($fp, $text) === strlen($text);
     fclose($fp);
     if ($ok && !@rename($tmp, $file)) { // Windows won't rename over a file
         @unlink($file);
@@ -1723,8 +1678,8 @@ function cacheStore($url, $text)
 }
 
 /**
- * Delete every cached download, so the next request pulls the latest lists,
- * checksums and model.
+ * Delete every cached download, so the next request pulls the latest lists
+ * and model.
  *
  * @return int files deleted
  */
@@ -1759,7 +1714,7 @@ function cacheSummary()
     $oldest = 0;
     $dh = @opendir($dir);
     while ($dh && ($name = readdir($dh)) !== false) {
-        if (preg_match('/\.(cache|missing)$/', $name)) {
+        if (preg_match('/\.cache$/', $name)) {
             $count++;
             $time = @filemtime($dir . '/' . $name);
             $oldest = $oldest && $oldest < $time ? $oldest : $time;
@@ -1769,35 +1724,31 @@ function cacheSummary()
         closedir($dh);
     }
     return $count . ' download(s) kept in ' . $dir . ($count ? ' since ' . date('Y-m-d H:i', $oldest) : '') .
-        '. Click to delete them, so the latest lists, checksums and model are downloaded.';
+        '. Click to delete them, so the latest lists and model are downloaded.';
 }
 
 /**
  * A text from an http(s) URL or a local file (a copy on an offline host).
- * false when it can't be had, with a warning, except for a 404 when
- * $missingOk (no checksums for that plugin or version). A download, or a
- * 404, is kept in the cache (cacheDir()) until it is cleared; a host that
- * doesn't answer isn't asked again in this request.
+ * false when it can't be had, with a warning. A download is kept in the
+ * cache (cacheDir()) until it is cleared; a host that doesn't answer isn't
+ * asked again in this request.
  *
  * @param string $url
- * @param bool $missingOk
  * @return string|false
  */
-function fetchText($url, $missingOk = false)
+function fetchText($url)
 {
     static $down = array();
     if (!preg_match('#^https?://([^/]+)#i', $url, $m)) {
         if (is_readable($url)) {
             return file_get_contents($url);
         }
-        if (!$missingOk) {
-            trigger_error('Could not read ' . $url, E_USER_WARNING);
-        }
+        trigger_error('Could not read ' . $url, E_USER_WARNING);
         return false;
     }
     $cached = cacheLoad($url);
     if ($cached !== false) {
-        return $cached === null ? false : $cached;
+        return $cached;
     }
     $host = strtolower($m[1]);
     if (isset($down[$host])) {
@@ -1806,10 +1757,6 @@ function fetchText($url, $missingOk = false)
     $response = httpRequest($url);
     if ($response === false) { // not cached: asked again next request
         $down[$host] = true;
-        return false;
-    }
-    if ($response['status'] == 404 && $missingOk) {
-        cacheStore($url, null);
         return false;
     }
     if ($response['status'] < 200 || $response['status'] > 299) {
@@ -1857,231 +1804,6 @@ function whitelist()
 function blacklist()
 {
     return _BLACKLIST_ ? hashList(_BLACKLIST_URL_) : array();
-}
-
-// Vendor checksums. A file byte-identical to the one an official release ships
-// at that path is the vendor's code, so it is skipped like a whitelisted file,
-// unless the blacklist names it. The proof is the
-// file's own MD5, which an attacker can't make match without a second
-// preimage: injecting a shell changes the hash, and a planted file isn't in
-// the release. The sources are $checksumSources (manifests per install) and
-// checksums.txt (release files by path suffix, test/run checksums --write).
-
-/**
- * @return string checksums.txt ('' when _CHECKSUMS_ is off or it can't be fetched)
- */
-function checksumList()
-{
-    return _CHECKSUMS_ ? (string) fetchText(_CHECKSUMS_URL_, true) : '';
-}
-
-/**
- * The install root above a file: the nearest directory that has $marker (a
- * path under the root). Remembered per directory and marker.
- *
- * @param string $filePath
- * @param string $marker
- * @return string|false
- */
-function checksumRoot($filePath, $marker)
-{
-    static $roots = array();
-    $dir = dirname($filePath);
-    $visited = array();
-    $found = false;
-    while (true) {
-        $key = $marker . "\0" . $dir;
-        if (isset($roots[$key])) {
-            $found = $roots[$key];
-            break;
-        }
-        $visited[] = $key;
-        if (@is_file($dir . '/' . $marker)) {
-            $found = $dir;
-            break;
-        }
-        $parent = dirname($dir);
-        if ($parent === $dir) {
-            break;
-        }
-        $dir = $parent;
-    }
-    foreach ($visited as $key) {
-        $roots[$key] = $found;
-    }
-    return $found;
-}
-
-/**
- * A $checksumSources variable for one install: the first group of 'pattern'
- * in 'file' (under the root), or the 'header' field of the item's main file
- * (the top-level .php that has the 'requires' field, read like WordPress's
- * get_file_data(): its first 8 KB). 'default' when it isn't there.
- *
- * @param array $spec
- * @param string $root
- * @param string $itemDir the directory {slug} matched, or the root
- * @return string|false
- */
-function checksumVar($spec, $root, $itemDir)
-{
-    static $read = array();
-    $key = serialize($spec) . "\0" . $root . "\0" . $itemDir;
-    if (isset($read[$key])) {
-        return $read[$key];
-    }
-    $value = false;
-    if (isset($spec['header'])) {
-        $field = '/^(?:[ \t]*<\?php)?[ \t\/*#@]*%s:(.*)$/mi';
-        $dh = @opendir($itemDir);
-        while ($dh && ($name = readdir($dh)) !== false && $value === false) {
-            $fp = strtolower(substr($name, -4)) == '.php' ? @fopen($itemDir . '/' . $name, 'rb') : false;
-            if ($fp) {
-                $head = fread($fp, 8192);
-                fclose($fp);
-                if (preg_match(sprintf($field, preg_quote($spec['requires'], '/')), $head) && preg_match(sprintf($field, preg_quote($spec['header'], '/')), $head, $m)) {
-                    $value = trim(preg_replace('/\s*(?:\*\/|\?>).*/', '', $m[1]));
-                }
-            }
-        }
-        if ($dh) {
-            closedir($dh);
-        }
-    } else {
-        $text = @file_get_contents($root . '/' . $spec['file']);
-        if (is_string($text) && preg_match($spec['pattern'], $text, $m)) {
-            $value = $m[1];
-        }
-    }
-    if (!is_string($value) || !preg_match('/^[0-9A-Za-z.\-_+]+$/', $value)) {
-        $value = isset($spec['default']) ? $spec['default'] : false;
-    }
-    $read[$key] = $value;
-    return $value;
-}
-
-/**
- * A $checksumSources manifest: relative path => list of MD5s. Its JSON maps
- * paths, under $filesKey, to an MD5 or to {"md5": one or a list}. Read with
- * json_decode(), which these HTTPS-only APIs can count on (a PHP without it,
- * < 5.2, has no HTTPS on legacy builds either; see mhrSubmitHashes()).
- *
- * @param string $url
- * @param string $filesKey
- * @return array
- */
-function checksumManifest($url, $filesKey)
-{
-    static $manifests = array();
-    if (isset($manifests[$url])) {
-        return $manifests[$url];
-    }
-    $manifests[$url] = array();
-    if (!functionAvailable('json_decode')) {
-        return $manifests[$url];
-    }
-    $data = json_decode((string) fetchText($url, true), true);
-    if (is_array($data) && isset($data[$filesKey]) && is_array($data[$filesKey])) {
-        foreach ($data[$filesKey] as $path => $sums) {
-            if (is_array($sums)) {
-                $sums = isset($sums['md5']) ? $sums['md5'] : array();
-            }
-            $manifests[$url][$path] = array_map('strtolower', (array) $sums);
-        }
-    }
-    return $manifests[$url];
-}
-
-/**
- * A template with {name} replaced by $vars (URL-encoded for a URL).
- *
- * @param string $template
- * @param array $vars
- * @param bool $encode
- * @return string
- */
-function fillTemplate($template, $vars, $encode)
-{
-    $pairs = array();
-    foreach ($vars as $name => $value) {
-        $pairs['{' . $name . '}'] = $encode ? rawurlencode($value) : $value;
-    }
-    return strtr($template, $pairs);
-}
-
-/**
- * checksums.txt's verdict: a line "<md5> <family> <path in the release>"
- * whose path the file's path ends with, at a directory boundary, so the
- * release can be installed anywhere (vendor/laravel/framework/...). Looked
- * up in the text itself (it is sorted, one line per file), not parsed.
- *
- * @param string $path the file's path with "/" separators
- * @param string $md5
- * @return string|false the release, e.g. "laravel release file src/X.php"
- */
-function checksumListMatch($path, $md5)
-{
-    static $list = null;
-    if ($list === null) {
-        $list = "\n" . checksumList();
-    }
-    $at = 0;
-    while (($at = strpos($list, "\n" . $md5 . ' ', $at)) !== false) {
-        $end = strpos($list, "\n", $at + 1);
-        $line = rtrim(substr($list, $at + 34, ($end === false ? strlen($list) : $end) - $at - 34), "\r");
-        $space = strpos($line, ' ');
-        $rel = substr($line, $space + 1);
-        if ($space !== false && ($path === $rel || substr($path, -strlen($rel) - 1) === '/' . $rel)) {
-            return substr($line, 0, $space) . ' release file ' . $rel;
-        }
-        $at++;
-    }
-    return false;
-}
-
-/**
- * Whether a file is byte-identical to an official release's file at that
- * path: a $checksumSources manifest of the install it is in (tried again
- * with each variable's default, e.g. the en_US manifest for a localized
- * WordPress), else checksums.txt.
- *
- * @param string $filePath
- * @param string $md5 the file's MD5
- * @return string|false the release, e.g. "WordPress 6.6.2 core", or false
- */
-function checksumVerified($filePath, $md5)
-{
-    global $checksumSources;
-    if (!_CHECKSUMS_ || strlen($md5) != 32) {
-        return false;
-    }
-    $path = str_replace('\\', '/', $filePath);
-    foreach ($checksumSources as $source) {
-        $root = checksumRoot($filePath, $source['root']);
-        $within = str_replace('\{slug\}', '([^/]+)', preg_quote($source['within'], '#'));
-        if ($root === false || !preg_match('#^' . $within . '(.+)$#', substr($path, strlen(str_replace('\\', '/', $root)) + 1), $m)) {
-            continue;
-        }
-        $file = array_pop($m);
-        $vars = count($m) > 1 ? array('slug' => $m[1]) : array();
-        $itemDir = $root . '/' . substr($m[0], 0, strlen($m[0]) - strlen($file));
-        $defaults = $vars;
-        foreach ($source['vars'] as $name => $spec) {
-            $vars[$name] = checksumVar($spec, $root, $itemDir);
-            $defaults[$name] = isset($spec['default']) ? $spec['default'] : $vars[$name];
-        }
-        if (in_array(false, $vars, true)) {
-            continue;
-        }
-        foreach (array_unique(array(serialize($vars), serialize($defaults))) as $try) {
-            $try = unserialize($try);
-            $manifest = checksumManifest(fillTemplate($source['url'], $try, true), $source['files']);
-            if (isset($manifest[$file]) && in_array($md5, $manifest[$file])) {
-                return fillTemplate($source['label'], $try, false);
-            }
-        }
-    }
-    return checksumListMatch($path, $md5);
 }
 
 /**
@@ -2218,7 +1940,7 @@ function actionProcess()
     } else {
         $seen = array();
         $withMl = _ML_ && inputValue('ml') !== '0'; // '0': the page has no model to score with
-        $rows = scanReadablePaths($paths, whitelist(), blacklist(), $GLOBALS['tokenNeedles'], $seen, $withMl, true);
+        $rows = scanReadablePaths($paths, whitelist(), blacklist(), $GLOBALS['tokenNeedles'], $seen, $withMl);
     }
     foreach ($rows as $i => $row) {
         if ($row['is_blacklisted']) {
@@ -5240,7 +4962,7 @@ if (isset($_POST['ajax_action'])) {
             }
 
             // Delete the server's download cache (cacheClear()): the next scan pulls
-            // the latest lists and checksums; the model comes with the page, so a
+            // the latest lists; the model comes with the page, so a
             // reload loads the latest one
             function refreshDownloads() {
                 postAction({ ajax_action: 'clear_cache' })

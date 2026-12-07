@@ -16,7 +16,7 @@ const { findChrome, spawnManaged, openPage } = require('../lib/browser');
 const { phpString } = require('../lib/php');
 
 const VIEWPORT = { width: 1400, height: 1000 }, DPR = 2;
-let DATA, RELEASE; // RELEASE: the WordPress file a local checksums.txt lists
+let DATA, WHITELISTED; // WHITELISTED: the WordPress file a local whitelist lists
 // The open page's helpers, set by run()
 let send, js, waitFor, mouse, click, pressEscape, setViewport, dialogs, errors;
 
@@ -33,12 +33,12 @@ const tableRows = () => js('document.querySelectorAll("#result tr[data-path]").l
 function buildSandbox(box) {
     fs.mkdirSync(path.join(box, 'www'));
     let page = fs.readFileSync(MAIN, 'utf8');
-    // No hash lists (the sandbox may be offline), set the way main.php's settings are overridden
+    // Local lists and model (the sandbox may be offline), set the way main.php's
+    // settings are overridden: no blacklist, so nothing is ever deleted; a
+    // whitelist naming one copied WordPress file; the model being tested
     if (!page.startsWith('<?php')) throw new Error('main.php no longer starts with <?php');
-    // Vendor checksums from a local list naming one copied WordPress file
-    const checksums = path.join(box, 'checksums.txt');
-    // The local model, not the published one, so the page scores with what is being tested
-    page = "<?php define('_WHITELIST_', false); define('_BLACKLIST_', false); define('_CHECKSUMS_URL_', " + phpString(checksums) + "); " +
+    const whitelist = path.join(box, 'whitelist.txt');
+    page = "<?php define('_BLACKLIST_', false); define('_WHITELIST_URL_', " + phpString(whitelist) + "); " +
         "define('_ML_MODEL_URL_', " + phpString(MODEL) + ");" + page.slice('<?php'.length);
     fs.writeFileSync(path.join(box, 'www', 'main.php'), page);
     // The same page with small listing pages, several batches at once, a
@@ -51,8 +51,8 @@ function buildSandbox(box) {
     fs.mkdirSync(path.join(DATA, 'wp'));
     fs.readdirSync(wp).filter(f => f.endsWith('.php')).forEach(f => fs.copyFileSync(path.join(wp, f), path.join(DATA, 'wp', f)));
     // the largest copied file, so it has needles whose display can be checked
-    RELEASE = fs.readdirSync(path.join(DATA, 'wp')).sort((a, b) => fs.statSync(path.join(DATA, 'wp', b)).size - fs.statSync(path.join(DATA, 'wp', a)).size || (a < b ? -1 : 1))[0];
-    fs.writeFileSync(checksums, `${md5(fs.readFileSync(path.join(DATA, 'wp', RELEASE)))} wordpress wp/${RELEASE}\n`);
+    WHITELISTED = fs.readdirSync(path.join(DATA, 'wp')).sort((a, b) => fs.statSync(path.join(DATA, 'wp', b)).size - fs.statSync(path.join(DATA, 'wp', a)).size || (a < b ? -1 : 1))[0];
+    fs.writeFileSync(whitelist, md5(fs.readFileSync(path.join(DATA, 'wp', WHITELISTED))) + '\n');
     const xss = path.join(DATA, "a');alert(1);('.php");
     fs.writeFileSync(xss, '<?php eval($_GET[1]);');
     // distinct dates so the timeline has several buckets
@@ -151,11 +151,11 @@ async function testZoomAndResize() {
     check('charts resize with the window', await js(`_charts.every(c => c.canvas.width === Math.round(c.canvas.clientWidth * ${DPR}) && c.w === c.canvas.clientWidth)`), await js('_charts[0].canvas.clientWidth + "px"'));
 }
 
-// The release file on the local checksum list is skipped like a whitelisted
-// one; every other copied WordPress file is listed
-async function testReleaseSkipped() {
+// The file on the local whitelist is skipped; every other copied WordPress
+// file is listed
+async function testWhitelistSkipped() {
     const wp = await js(`analyzedData.filter(d => d.path.includes('/wp/')).map(d => d.path.split('/').pop())`);
-    check('a file on the checksum list is skipped like a whitelisted one', !wp.includes(RELEASE) && wp.length === fs.readdirSync(path.join(DATA, 'wp')).length - 1,
+    check('a whitelisted file is skipped', !wp.includes(WHITELISTED) && wp.length === fs.readdirSync(path.join(DATA, 'wp')).length - 1,
         wp.length + ' other WordPress files listed');
 }
 
@@ -381,7 +381,7 @@ by CHROME_BIN. Without a browser it prints SKIP and passes, unless
         await testHoverLinking();
         await testFilters();
         await testZoomAndResize();
-        await testReleaseSkipped();
+        await testWhitelistSkipped();
         await testHostileFileName();
         await testSearch();
         await testRefreshDownloads();

@@ -18,6 +18,7 @@ test/run all              # unit tests, benchmark and browser test: run before a
 | `test/run ui` | The page in headless Chrome with real mouse and keyboard events | php, Chrome or Chromium (`CHROME_BIN`) |
 | `test/run perf` | Scan time and browser memory through the real page, on a copy of benign releases | php, Chrome or Chromium, checked-out corpora |
 | `test/run train` | Trains and cross-validates the ML model; `--write` updates `ml-model.json` | php, every sample (`setup --all`) |
+| `test/run whitelist` | Adds the release files the scanner comes near flagging to `whitelist.txt` (never one that is blacklisted or in a shell corpus); `--write` saves it | php, every sample (`setup --all`) |
 | `test/run all` | `unit`, `bench` and `ui` (with `--matrix`, `matrix` too), with a summary | as above |
 
 Every command exits non-zero on failure and rejects unknown options. Temporary files go to the system temp directory and are removed when the command ends, including on Ctrl+C.
@@ -30,7 +31,7 @@ test/
 ├── README.md           this index
 ├── commands/           one file per command; each declares its name, help, options and run()
 │   ├── index.js        the command list, in the order test/run shows it
-│   ├── setup.js  unit.js  bench.js  matrix.js  ui.js  perf.js  train.js  checksums.js  all.js
+│   ├── setup.js  unit.js  bench.js  matrix.js  ui.js  perf.js  train.js  whitelist.js  all.js
 ├── lib/                what the commands share; no command-line handling
 │   ├── cli.js          parses test/run's arguments, prints help, cleans up
 │   ├── paths.js        where everything is
@@ -60,7 +61,7 @@ test/
 - **One copy of the scanner.** Every test uses the real `main.php`. The PHP jobs include it with `define('SUSSY_LIB', true)`, which stops it before it serves anything. The JS tests run its client-side scoring block, between the `// --- Client-side threat scoring` markers, in a Node `vm`.
 - **The PHP self-check** (`lib/selfcheck.js` with `php/selfcheck.php`) runs under `unit` on the local php and under `matrix` on every container, so every PHP version is held to the same expectations.
 - **The benchmark** (`lib/benchmark.js`) is the same code for `bench` and `matrix`. Only the target differs: the local php, or containers that mount the repository read-only, so a blacklist hit can't delete samples.
-- **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label, never checked out), `release = false` (not listed in `checksums.txt`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
+- **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label, never checked out), `release = false` (not added to `whitelist.txt` by `test/run whitelist`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
 - **Feature rows are cached** per corpus commit in `corpora/.rows/`. They are re-extracted only when `main.php`'s extractor or `php/extract.php` changes.
 
 ## Adding things

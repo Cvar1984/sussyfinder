@@ -56,7 +56,7 @@ remote host would.`,
         const data = path.join(box, 'data');
         fs.mkdirSync(path.join(box, 'www'), { recursive: true });
         const files = buildData(data, parseInt(args.files, 10));
-        const defines = { _WHITELIST_: 'false', _BLACKLIST_: 'false', _CHECKSUMS_: 'false', _MHR_: 'false', _ML_MODEL_URL_: phpString(path.join(path.dirname(MAIN), 'ml-model.json')) };
+        const defines = { _WHITELIST_: 'false', _BLACKLIST_: 'false', _MHR_: 'false', _ML_MODEL_URL_: phpString(path.join(path.dirname(MAIN), 'ml-model.json')) };
         (args.define || []).forEach(d => { const eq = d.indexOf('='); defines[d.slice(0, eq)] = d.slice(eq + 1); });
         const page = fs.readFileSync(args.main || MAIN, 'utf8');
         fs.writeFileSync(path.join(box, 'www', 'main.php'), '<?php ' + Object.entries(defines).map(([k, v]) => `define('${k}', ${v});`).join(' ') + page.slice('<?php'.length));

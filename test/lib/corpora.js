@@ -7,7 +7,7 @@
 // that label, such as a backdoor collection inside a "benign" dataset: setup
 // leaves them out of the checkout, see sparsePatterns()),
 // "release = false" (benign code that isn't a release's own layout, such as a
-// dataset of many projects, so checksums.txt doesn't list it) and "benchmark"
+// dataset of many projects, so test/run whitelist doesn't add it) and "benchmark"
 // (part of the quick benchmark set).
 const { execFileSync } = require('child_process');
 const fs = require('fs');

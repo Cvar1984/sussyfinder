@@ -4,16 +4,11 @@
 // output): structural signals for each snippet in $SUSSY_CASES, the
 // listing of the fixture directory $SUSSY_FIXTURE, and ml-model.json
 // validation. Set by the prelude (test/lib/php.js phpJob): $SUSSY_MAIN,
-// $SUSSY_CASES, $SUSSY_FIXTURE, $SUSSY_MODELS, $SUSSY_CHECKSUM_FIXTURE. Must stay PHP
-// 4.3-safe.
+// $SUSSY_CASES, $SUSSY_FIXTURE, $SUSSY_MODELS. Must stay PHP 4.3-safe.
 define('SUSSY_LIB', true);
 // The download cache in a fresh temporary folder (/work is read-only in containers)
 $cacheDir = (function_exists('sys_get_temp_dir') ? sys_get_temp_dir() : '/tmp') . '/sussy-cache-' . getmypid();
 define('CACHE_DIR', $cacheDir);
-// Vendor checksums read local stand-ins for their downloads
-define('_CHECKSUMS_URL_', $SUSSY_CHECKSUM_FIXTURE . '/checksums.txt');
-define('_WP_CORE_CHECKSUMS_URL_', $SUSSY_CHECKSUM_FIXTURE . '/manifests/core-{version}-{locale}.json');
-define('_WP_PLUGIN_CHECKSUMS_URL_', $SUSSY_CHECKSUM_FIXTURE . '/manifests/plugin-{slug}-{version}.json');
 include $SUSSY_MAIN;
 
 $cases = array();
@@ -94,42 +89,22 @@ foreach ($probes as $probe) {
     $unitProbes[] = array('count' => count($units), 'firstIsWhole' => $units[0] === mlFeatures($sig, $maxLine, $entropy));
 }
 
-// Vendor checksums (checksumVerified()) on $SUSSY_CHECKSUM_FIXTURE: a WordPress
-// install (de_DE) with a plugin and a vendor library, its manifests local files
-$cs = $SUSSY_CHECKSUM_FIXTURE . '/site';
-$vendorMd5 = md5_file($cs . '/vendor/acme/lib/src/A.php');
-$checksums = array(
-    'json' => functionAvailable('json_decode'),
-    'root' => checksumRoot($cs . '/wp-content/plugins/demo/inc/x.php', 'wp-includes/version.php'),
-    'verified' => array(
-        checksumVerified($cs . '/wp-login.php', md5_file($cs . '/wp-login.php')),
-        checksumVerified($cs . '/wp-login.php', md5('changed')),
-        checksumVerified($cs . '/wp-content/plugins/demo/inc/x.php', md5_file($cs . '/wp-content/plugins/demo/inc/x.php')),
-        checksumVerified($cs . '/vendor/acme/lib/src/A.php', $vendorMd5),
-        checksumVerified($SUSSY_CHECKSUM_FIXTURE . '/elsewhere/A.php', $vendorMd5),
-        checksumVerified($cs . '/vendor/acme/lib/xsrc/A.php', $vendorMd5),
-    ),
-);
-// scanReadablePaths() skips a release file like a whitelisted one: not when
-// blacklisted, not with the skip off, not at a path the release doesn't have
-$kept = array();
-foreach (array(array('/vendor/acme/lib/src/A.php', array(), true), array('/vendor/acme/lib/src/A.php', array($vendorMd5 => 1), true),
-    array('/vendor/acme/lib/src/A.php', array(), false), array('/vendor/acme/lib/xsrc/A.php', array(), true)) as $probe) {
+// scanReadablePaths() leaves out a whitelisted file, even a blacklisted one:
+// rows for [whitelisted, whitelisted and blacklisted, neither]
+$self = md5_file(__FILE__);
+$whitelisted = array();
+foreach (array(array(array($self => 1), array()), array(array($self => 1), array($self => 1)), array(array(), array())) as $lists) {
     $seen = array();
-    $kept[] = count(scanReadablePaths(array($cs . $probe[0]), array(), $probe[1], $tokenNeedles, $seen, false, $probe[2]));
+    $whitelisted[] = count(scanReadablePaths(array(__FILE__), $lists[0], $lists[1], $tokenNeedles, $seen, false));
 }
-$checksums['kept'] = $kept;
 
-// The download cache: kept downloads and 404s come back, fetchText() answers
-// from it without the network (example.invalid can't resolve), clearing empties it
+// The download cache: a kept download comes back, fetchText() answers from it
+// without the network (example.invalid can't resolve), clearing empties it
 cacheStore('https://example.invalid/list.txt', "abc\n");
-cacheStore('https://example.invalid/missing.json', null);
 $cache = array(
     cacheLoad('https://example.invalid/list.txt'),
-    cacheLoad('https://example.invalid/missing.json'),
     cacheLoad('https://example.invalid/never.txt'),
     fetchText('https://example.invalid/list.txt'),
-    fetchText('https://example.invalid/missing.json', true),
     cacheClear(),
     cacheLoad('https://example.invalid/list.txt'),
 );
@@ -143,4 +118,4 @@ $cache[] = is_string(tempDir()) && is_writable(tempDir());
 $cache[] = cacheDirIsOwn($openDir);
 @rmdir($openDir);
 
-echo jsonEncode(array('php' => PHP_VERSION, 'cases' => $cases, 'listing' => $names, 'outside_warned' => $outsideWarned, 'models' => $models, 'units' => $unitProbes, 'checksums' => $checksums, 'cache' => $cache, 'paging' => $paging));
+echo jsonEncode(array('php' => PHP_VERSION, 'cases' => $cases, 'listing' => $names, 'outside_warned' => $outsideWarned, 'models' => $models, 'units' => $unitProbes, 'whitelisted' => $whitelisted, 'cache' => $cache, 'paging' => $paging));
