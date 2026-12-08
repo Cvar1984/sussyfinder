@@ -50,6 +50,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 
 - **Missing a shell is worse than a false positive** (owner's call): thresholds favour recall.
 - **What counts as a threat** (owner's call): webshells and backdoors; admin tools that hand a visitor the server's files or database (a single-file file manager, Adminer), behind a password or not; and code with an SQL injection, arbitrary upload, file inclusion or code execution bug (jQuery File Upload's old handler, the vulnerable-by-design labs). Full applications built around such a tool (phpMyAdmin, phpPgAdmin, KodExplorer) stay benign; a tool or vulnerable library bundled in a benign corpus is excluded, not learnt as benign. They are never added to the blacklist, which deletes files.
+- Cross-validation holds an admin tool or vulnerable app out whole, not only its near-identical files: an app's pages share their boilerplate, so split up they vouched for each other and its catch rate read higher than for an app the model never saw.
 - Entropy is whole-file bytes and one-sided; longest-literal entropy was worse.
 - Z-scores use median and MAD, with a mean absolute deviation fallback; the ctime gap has a one-day floor.
 - `zSize`, `zSusp` and the residual are shown but don't flag: none caught a shell the others missed.
