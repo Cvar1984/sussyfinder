@@ -87,9 +87,13 @@ function buildModels(work) {
     const files = {
         'shipped.json': [good, true],
         'other-version.json': [good.replace(/"features":\d+/, '"features":999'), false],
-        'injection.json': [good.replace('"weights":"', '"weights":"</script><script>alert(1)</script>'), false],
-        'wrong-size.json': [good.replace(/"hidden":\d+/, '"hidden":3'), false],
-        'old-format.json': ['{"features":2,"buckets":2048,"scale":0.01,"bias":-0.1,"weights":"' + '00'.repeat(2048) + '"}', false],
+        'injection.json': [good.replace('"nodes":"', '"nodes":"</script><script>alert(1)</script>'), false],
+        'wrong-size.json': [good.replace(/"trees":(\d+)/, (m, n) => `"trees":${+n + 1}`), false],
+        'no-bias.json': [good.replace(/"bias":[^,]*,/, ''), false],
+        'bias-text.json': [good.replace(/"bias":[^,]*/, '"bias":"1;alert(1)"'), false],
+        // the first node's unset child pointing back at itself: a walk that never ends
+        'loop.json': [good.replace(/("nodes":"[0-9a-f]{3})[0-9a-f]{2}/, (m, head) => head + '00'), false],
+        'network-format.json': ['{"features":2,"buckets":2048,"hidden":1,"scales":[0.01],"b1":[0.1],"w2":[1],"b2":-0.1,"weights":"' + '00'.repeat(2048) + '"}', false],
         'truncated.json': [good.slice(0, 200), false],
         'not-json.json': ['404: Not Found', false],
     };

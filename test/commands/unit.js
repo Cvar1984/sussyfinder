@@ -2,8 +2,8 @@
 //  - In PHP (lib/selfcheck.js, test/php/selfcheck.php): main.php's detectors on
 //    small snippets, the names its directory listing returns, and which
 //    ml-model.json files it accepts.
-//  - In JS: labels, feature decoding, the trainer's pieces (folds, caps,
-//    training, quantization) and their agreement with main.php's mlLogit(),
+//  - In JS: labels, feature decoding, the trainer's pieces (folds, caps, rows,
+//    the trees LightGBM writes) and their agreement with main.php's mlLogit(),
 //    the scoring block's threshold handling, and the corpus list.
 const { execAsync } = require('../lib/php');
 const { ROOT, MODEL } = require('../lib/paths');
@@ -21,6 +21,7 @@ function jsTests() {
     const tests = [];
     const test = (name, fn) => tests.push([name, fn]);
     const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
+    const skip = why => { throw Object.assign(new Error(why), { skip: true }); };
 
     test('isRunnable: PHP, or another server language, but not plain text', () => {
         assert(isRunnable({ has_php: true, matched_tokens: [] }), 'PHP file');
@@ -35,21 +36,37 @@ function jsTests() {
         assert(JSON.stringify([...ml.decodeBits(hex.toUpperCase())]) === JSON.stringify(want), 'uppercase');
     });
 
-    // A quantized hidden-layer model with fixed pseudo-random weights, the shape main.php runs
-    const fakeModel = () => {
-        const H = 16, W1 = Float32Array.from({ length: 2048 * H }, (_, i) => Math.sin(i * 12.9898) * 0.2);
-        return ml.quantize({ hidden: H, W1, b1: Array.from({ length: H }, (_, j) => Math.cos(j) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1) * 1.2), b2: -0.4 });
+    // A tree model with pseudo-random splits and leaves, in ml-model.json's form
+    const fakeModel = (trees = 60) => {
+        let st = 11;
+        const rand = n => { st = (st + 0x6D2B79F5) >>> 0; let x = Math.imul(st ^ (st >>> 15), st | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) % n; };
+        const shape = [], nodes = [], leaves = [];
+        for (let t = 0; t < trees; t++) {
+            const own = { nodes: [], leaves: 0 }, size = 1 + rand(9);
+            // preorder: a node, the subtree for its bit unset, then for it set
+            const build = n => {
+                if (n === 1) { leaves.push(rand(65536)); return 0x80 + own.leaves++; }
+                const at = own.nodes.length;
+                own.nodes.push(null);
+                const unset = 1 + rand(n - 1), a = build(unset), b = build(n - unset);
+                own.nodes[at] = [rand(2048), a, b];
+                return at;
+            };
+            build(size);
+            shape.push(size.toString(16).padStart(2, '0'));
+            own.nodes.forEach(([f, a, b]) => nodes.push(f.toString(16).padStart(3, '0') + a.toString(16).padStart(2, '0') + b.toString(16).padStart(2, '0')));
+        }
+        return { features: 2, buckets: 2048, trees, bias: 0.37, scale: 0.0003, shape: shape.join(''), nodes: nodes.join(''), leaves: leaves.map(q => q.toString(16).padStart(4, '0')).join('') };
     };
-    const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13) % 16).toString(16); return h; };
+    const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13 + (i * seed) % 5) % 16).toString(16); return h; };
 
-    test("quantized model: trainer's logits and scores equal main.php's mlLogit()", () => {
+    test("tree model: trainer's logits equal main.php's mlLogit()", () => {
         const ctx = loadScoring({ weights: {} });
-        const model = fakeModel(), lg = ml.logits(model), score = ml.scorer(model);
+        const model = fakeModel(), lg = ml.logits(model);
         const seen = new Set();
         for (let t = 0; t < 50; t++) {
-            const hex = hexOf(t), bits = ml.decodeBits(hex), a = lg(bits), b = ctx.mlLogit(hex, model);
-            assert(Math.abs(a - b) < 1e-12, `sample ${t}: ${a} vs ${b}`);
-            assert(Math.abs(score(bits) - ctx.mlProbability(b)) < 1e-12, `sample ${t}: score`);
+            const hex = hexOf(t), a = lg(ml.decodeBits(hex)), b = ctx.mlLogit(hex, model);
+            assert(a === b, `sample ${t}: ${a} vs ${b}`);
             seen.add(a.toFixed(2));
         }
         assert(seen.size > 10, 'the fake model should give varied scores');
@@ -59,34 +76,52 @@ function jsTests() {
 
     test('ml-model.json in the file format main.php reads, and the scores it gives', () => {
         const file = JSON.parse(fs.readFileSync(MODEL, 'utf8'));
-        assert(Object.keys(file).join() === 'features,buckets,hidden,scales,b1,w2,b2,weights', 'key order');
+        assert(Object.keys(file).join() === 'features,buckets,trees,bias,scale,shape,nodes,leaves', 'key order');
         assert(file.buckets === phpConstant('ML_BUCKETS') && file.features === phpConstant('ML_FEATURE_VERSION'), 'feature version / buckets');
-        assert(file.weights.length === 2 * file.buckets * file.hidden, 'weights length');
+        let leaves = 0;
+        for (let t = 0; t < file.trees; t++) leaves += parseInt(file.shape.substr(t * 2, 2), 16);
+        assert(file.shape.length === 2 * file.trees && file.leaves.length === 4 * leaves && file.nodes.length === 7 * (leaves - file.trees), 'sizes');
         const ctx = loadScoring({ weights: {} }), lg = ml.logits(file);
-        for (let t = 0; t < 20; t++) assert(Math.abs(lg(ml.decodeBits(hexOf(t))) - ctx.mlLogit(hexOf(t), file)) < 1e-12, 'sample ' + t);
+        for (let t = 0; t < 20; t++) assert(lg(ml.decodeBits(hexOf(t))) === ctx.mlLogit(hexOf(t), file), 'sample ' + t);
     });
 
-    test('an ensemble is one model whose logit is the mean of its members\'', () => {
-        const member = (seed, H) => ({ hidden: H, W1: Float32Array.from({ length: 2048 * H }, (_, i) => Math.sin(i * 12.9898 + seed) * 0.2),
-            b1: Array.from({ length: H }, (_, j) => Math.cos(j + seed) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1 + seed)), b2: seed / 10 });
-        const members = [member(1, 16), member(2, 16), member(3, 8)], merged = ml.quantize(ml.mergeEnsemble(members));
-        assert(merged.hidden === 40 && merged.weights.length === 2 * 2048 * 40, 'size');
-        const logit = p => Math.log(p / (1 - p)), scorers = members.map(m => ml.scorer(ml.quantize(m))), score = ml.scorer(merged);
-        for (let t = 0; t < 20; t++) {
-            const bits = ml.decodeBits(hexOf(t)), want = scorers.reduce((z, sc) => z + logit(sc(bits)), 0) / 3;
-            assert(Math.abs(logit(score(bits)) - want) < 1e-4, `sample ${t}: ${logit(score(bits))} vs ${want}`);
+    test('LightGBM round trip: learns what one bucket can\'t (XOR), and the written trees score as LightGBM did', async () => {
+        if (!ml.trainerAvailable()) skip('no Python with LightGBM (test/run setup --python)');
+        // label 1 when exactly one of buckets 1 and 2 is set; the rest is noise
+        const items = [];
+        for (let i = 0; i < 600; i++) {
+            const a = i % 2, b = (i >> 1) % 2, bits = [a ? 1 : 0, b ? 2 : 0, 9 + i % 7, 300 + i % 11].filter(Boolean);
+            items.push({ label: a ^ b, bits: Uint16Array.from(bits), unitBits: i % 3 ? [] : [Uint16Array.of(1, 2)] });
         }
+        const rows = ml.layRows(items);
+        assert(rows.count === 800 && items[3].r1 - items[3].r0 === 2 && rows.label[items[3].r0 + 1] === 0, 'rows: each file, then its units');
+        const all = Uint32Array.from({ length: rows.count }, (_, i) => i), train = Uint32Array.from(items.map(d => d.r0));
+        const params = { buckets: 2048, trees: 30, leaves: 7, lr: 0.3, min_leaf: 5, colsample: 1, subsample: 1, l2: 1 };
+        const [r] = await ml.trainTrees(rows, [{ name: 'xor', seed: 1, train, score: all }], params);
+        const model = Object.assign({ features: 2, buckets: 2048, trees: 0, bias: 0 }, r.model), lg = ml.logits(model);
+        let k = 0;
+        for (const d of items) {
+            assert(lg(d.bits) === r.logits[k], `item ${k}: ${lg(d.bits)} vs ${r.logits[k]}`);
+            assert((r.logits[k] > 0) === (d.label === 1), 'not learned: item ' + k);
+            k += d.r1 - d.r0;
+        }
+        const ctx = loadScoring({ weights: {} });
+        assert(ctx.mlLogit('6' + '0'.repeat(511), model) === lg(Uint16Array.of(1, 2)), 'main.php disagrees');
     });
 
-    test('pruning dead units keeps every score, a dead unit with a positive bias included', () => {
-        const H = 8, live = j => j !== 2 && j !== 5;
-        const model = { hidden: H, W1: Float32Array.from({ length: 2048 * H }, (_, i) => live(i % H) ? Math.sin(i * 12.9898) * 0.2 : 0),
-            b1: Array.from({ length: H }, (_, j) => j === 5 ? 0.4 : Math.cos(j) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1) * 1.2), b2: -0.4 };
-        const pruned = ml.pruneDead(model);
-        assert(pruned.hidden === 6 && pruned.W1.length === 2048 * 6, 'size');
-        const a = ml.scorer(ml.quantize(model)), b = ml.scorer(ml.quantize(pruned));
-        for (let t = 0; t < 20; t++) { const bits = ml.decodeBits(hexOf(t)); assert(Math.abs(a(bits) - b(bits)) < 1e-6, `sample ${t}: ${a(bits)} vs ${b(bits)}`); }
-        assert(ml.pruneDead(pruned) === pruned, 'nothing left to prune');
+    test('calibrate: the bias flags the asked share, scored as main.php scores units', () => {
+        const model = fakeModel(), floor = 0.8;
+        const plain = ml.logits(Object.assign({}, model, { bias: 0 }));
+        const files = Array.from({ length: 400 }, (_, t) => [hexOf(t)].concat(t % 3 ? [hexOf(t + 500), hexOf(t + 900)] : []));
+        const rowsList = files.map(f => Float64Array.from(f.map(h => plain(ml.decodeBits(h)))));
+        const T = Math.log(0.8 / 0.2), rate = b => rowsList.filter(rows => ml.unitMax(rows, floor, b) >= T).length / rowsList.length;
+        const bias = ml.calibrate(rowsList, 0.8, floor, 0.1);
+        assert(rate(bias) <= 0.1 && rate(bias + 1e-6) > 0.1, `share ${rate(bias)} at bias ${bias}`);
+        const score = ml.unitLogits(Object.assign({}, model, { bias }), floor);
+        files.forEach((f, i) => {
+            const a = score({ bits: ml.decodeBits(f[0]), unitBits: f.slice(1).map(ml.decodeBits) });
+            assert(a === ml.unitMax(rowsList[i], floor, bias), `file ${i}: ${a} vs ${ml.unitMax(rowsList[i], floor, bias)}`);
+        });
     });
 
     test("trainer's unitLogits equals main.php's mlLogitUnits() (per-unit max)", () => {
@@ -141,34 +176,6 @@ function jsTests() {
         const a = fakeSamples();
         assert(pick(a) === pick(a.slice().reverse()), 'order changed the cap');
         assert(ml.capPerCorpus(a.filter(d => !d.label), 10).length === 12 * 10, 'cap per corpus');
-    });
-
-    test('training separates a separable set; workers give identical weights', async () => {
-        const s = fakeSamples(), packed = ml.pack(s), idx = s.map(d => d.idx);
-        const opts = { buckets: 2048, epochs: 60, l2: 0.001 };
-        const local = ml.train(packed, idx, opts);
-        const [worker] = await ml.trainParallel(packed, [idx], opts);
-        assert(local.w.every((x, i) => x === worker.w[i]) && local.b === worker.b, 'worker weights differ');
-        const score = ml.scorer(ml.quantize(local));
-        assert(s.every(d => (score(d.bits) >= 0.5) === (d.label === 1)), 'not separated');
-    });
-
-    test('a hidden layer learns what logistic regression can\'t (XOR of two features); quantized, in workers, reproducibly', async () => {
-        // label 1 when exactly one of buckets 1 and 2 is set; bucket 9 is noise
-        const s = [];
-        for (let i = 0; i < 400; i++) {
-            const a = i % 2, b = (i >> 1) % 2, bits = [a ? 1 : 0, b ? 2 : 0, i % 3 ? 9 : 0].filter(Boolean);
-            s.push({ label: a ^ b, md5: sha1('x' + i), bits: Uint16Array.from(bits) });
-        }
-        const packed = ml.pack(s), idx = s.map(d => d.idx);
-        const right = (model) => { const sc = ml.scorer(ml.quantize(model)); return s.filter(d => (sc(d.bits) >= 0.5) === (d.label === 1)).length / s.length; };
-        const lr = right(ml.train(packed, idx, { buckets: 16, epochs: 300, l2: 0.0005 }));
-        const opts = { buckets: 16, hidden: 8, epochs: 60, l2: 0.0001, lr: 0.02, batch: 32 };
-        const local = ml.trainMlp(packed, idx, opts);
-        const [worker] = await ml.trainParallel(packed, [idx], opts);
-        assert(lr <= 0.76, 'logistic regression should not solve XOR: ' + lr);
-        assert(right(local) === 1, 'hidden layer accuracy ' + right(local));
-        assert(local.W1.every((x, i) => x === worker.W1[i]) && local.b2 === worker.b2, 'worker weights differ');
     });
 
     test('.gitmodules: samples labelled by folder, benchmark set present', () => {
@@ -278,7 +285,11 @@ samples and no Docker.`,
         console.log(`${r.failures.length ? 'FAIL' : 'PASS'} PHP ${r.php}: ${r.summary || 'self-check'}`);
         failed += r.failures.length;
         for (const [name, fn] of jsTests()) {
-            try { await fn(); console.log('PASS ' + name); } catch (e) { failed++; console.log(`FAIL ${name}: ${e.message}`); }
+            try { await fn(); console.log('PASS ' + name); } catch (e) {
+                if (e.skip) { console.log(`SKIP ${name}: ${e.message}`); continue; }
+                failed++;
+                console.log(`FAIL ${name}: ${e.message}`);
+            }
         }
         console.log(failed ? `${failed} failed` : 'all passed');
         return failed ? 1 : 0;

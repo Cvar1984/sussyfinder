@@ -1,9 +1,10 @@
-// `test/run setup`: fetch what the other commands need: the sample submodules
-// and, for the matrix, PHTest and the official PHP images.
+// `test/run setup`: fetch what the other commands need: the sample submodules,
+// for the matrix PHTest and the official PHP images, and for train the Python
+// packages (LightGBM) in test/.venv.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { ROOT, PHTEST } = require('../lib/paths');
+const { ROOT, PHTEST, REQUIREMENTS, VENV } = require('../lib/paths');
 const { loadCorpora, sparsePatterns } = require('../lib/corpora');
 const { DEFAULT_VERSIONS } = require('../lib/targets');
 
@@ -48,16 +49,17 @@ commit only (depth 1, file contents fetched only for what is checked out), and
 checks out only the files the scanner reads: under the corpus's subdir, minus
 its exclude folders. Without options it fetches the benchmark set (enough for
 unit, bench, ui and matrix); --all fetches every sample corpus, which train
-uses (many GB). Run it again after changing a corpus's
-exclude: corpora already there get the new checkout. The samples are
-real, working webshells: keep the checkout out of any web root.`,
+uses (many GB), and --python the LightGBM it trains with. Run it again after
+changing a corpus's exclude: corpora already there get the new checkout. The
+samples are real, working webshells: keep the checkout out of any web root.`,
     options: {
         all: { type: 'boolean', help: 'every sample corpus, for train (many GB)' },
         corpus: { type: 'string', arg: 'name', help: 'just this corpus (e.g. after changing its exclude)' },
         phtest: { type: 'boolean', help: 'the PHTest submodule (legacy PHP builds for matrix --php all)' },
         docker: { type: 'boolean', help: `pull the php:<v>-apache images matrix uses (${DEFAULT_VERSIONS})` },
+        python: { type: 'boolean', help: 'a virtualenv in test/.venv with the Python packages train needs (test/requirements.txt)' },
     },
-    examples: ['test/run setup', 'test/run setup --docker', 'test/run setup --all', 'test/run setup --corpus 4shen-webshell'],
+    examples: ['test/run setup', 'test/run setup --docker', 'test/run setup --all --python', 'test/run setup --corpus 4shen-webshell'],
     run(args) {
         // One corpus at a time: all at once, git clones every repository
         // whole before checking any out, which can fill the disk first
@@ -69,6 +71,7 @@ real, working webshells: keep the checkout out of any web root.`,
         if (args.docker) {
             for (const v of DEFAULT_VERSIONS.split(',')) ok = sh('docker', ['pull', '-q', `php:${v}-apache`]) && ok;
         }
+        if (args.python) ok = sh('python3', ['-m', 'venv', VENV]) && sh(path.join(VENV, 'bin', 'pip'), ['install', '-q', '-r', REQUIREMENTS]) && ok;
         console.log(ok ? 'setup done' : 'setup FAILED (see above)');
         return ok ? 0 : 1;
     },

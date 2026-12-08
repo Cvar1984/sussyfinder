@@ -1,8 +1,9 @@
-// `test/run train`: trains the client-side ML model (one hidden ReLU layer over
-// main.php's hashed token features, see mlFeatures()) on the sample submodules
-// under test/corpora/, reports cross-validated detection/false-positive rates,
-// and with --write stores the quantized weights in ml-model.json, which
-// main.php downloads. The pipeline itself is in lib/ml.js.
+// `test/run train`: trains the client-side ML model (gradient-boosted trees
+// over main.php's hashed token features, see mlFeatures(); LightGBM in
+// lib/gbdt.py) on the sample submodules under test/corpora/, reports
+// cross-validated detection/false-positive rates, and with --write stores the
+// trees in ml-model.json, which main.php downloads. The pipeline itself is in
+// lib/ml.js.
 //
 // What keeps the numbers honest:
 // - Files are de-duplicated by MD5; a file that also ships in a benign
@@ -17,6 +18,12 @@
 // - A lockbox of clusters and families (ml.assignFolds()) stays out of
 //   cross-validation, so tuning can't fit it; --lockbox scores a finished
 //   recipe on it.
+// - The scores are the shipped arithmetic: the trees' leaves are rounded as
+//   ml-model.json stores them before scoring, and main.php's mlLogit() is
+//   checked against them.
+// - The false-positive rate at ML_THRESHOLD is set, not measured: the bias is
+//   fitted to the held-out benign scores (calibrate()). The lockbox shows how
+//   well that carries over to projects no fold saw.
 // `test/run bench` scores the shipped model on files it was trained on, so its
 // ML line is optimistic; these numbers are the ones to quote.
 const fs = require('fs');
@@ -54,18 +61,58 @@ async function extractAll(corpora) {
     }));
 }
 
-/** One model per index list: --ensemble seeds from `seed` up, merged, pruned and quantized */
-async function trainSets(packed, sets, seed) {
-    const K = opts.hidden ? opts.ensemble : 1, base = { buckets, epochs: opts.epochs, l2: opts.l2, hidden: opts.hidden };
-    const trained = await ml.trainParallel(packed, sets.flatMap(set => Array(K).fill(set)),
-        sets.flatMap(() => Array.from({ length: K }, (_, k) => Object.assign({ seed: seed + k }, base))));
-    return sets.map((_, i) => ml.quantize(opts.hidden ? ml.pruneDead(ml.mergeEnsemble(trained.slice(i * K, i * K + K))) : trained[i]));
+/**
+ * The rows a model trains on: each item's whole file, and a benign file's
+ * units too, as negatives (an odd-looking benign function is not a shell)
+ */
+function trainRows(items) {
+    const out = [];
+    for (const d of items) {
+        out.push(d.r0);
+        if (!d.label) for (let r = d.r0 + 1; r < d.r1; r++) out.push(r);
+    }
+    return Uint32Array.from(out);
+}
+const scoreRows = items => Uint32Array.from(items.flatMap(d => Array.from({ length: d.r1 - d.r0 }, (_, k) => d.r0 + k)));
+
+/**
+ * One model per set ({ name, train, score, key }: items to train on, items to
+ * score), seeded `seed`: keeps each scored item's row logits (the file's,
+ * then its units') as d[key + 'Rows'] and resolves to the models in
+ * ml-model.json's form, bias 0 until calibrate(). The first set's model is
+ * checked against the trainer's own scores and main.php's mlLogit().
+ */
+async function trainSets(rows, sets, seed, ctx) {
+    const params = { buckets, trees: opts.trees, leaves: opts.leaves, lr: opts.lr, min_leaf: opts.minLeaf, colsample: opts.colsample, subsample: opts.subsample, l2: opts.l2 };
+    const results = await ml.trainTrees(rows, sets.map(s => ({ name: s.name, seed, train: trainRows(s.train), score: scoreRows(s.score) })), params, { log });
+    // In the key order main.php's mlModelJson() reads
+    const models = results.map(r => Object.assign({ features: featureVersion, buckets, trees: 0, bias: 0 }, r.model));
+    results.forEach((r, i) => {
+        let j = 0;
+        for (const d of sets[i].score) { d[sets[i].key + 'Rows'] = r.logits.subarray(j, j + d.r1 - d.r0); j += d.r1 - d.r0; }
+    });
+    const lg = ml.logits(models[0]);
+    for (const d of sets[0].score.slice(0, 2000)) {
+        if (lg(d.bits) !== d[sets[0].key + 'Rows'][0]) throw new Error(`the written trees score ${d.id || 'an injected file'} unlike LightGBM`);
+    }
+    sets[0].score.filter(d => d.hex).forEach(d => {
+        if (lg(d.bits) !== ctx.mlLogit(d.hex, models[0])) throw new Error('main.php scores ' + d.id + ' unlike the trainer');
+    });
+    return models;
 }
 
-/** The held-out logit (cvLogit) and 0..1 score (cvScore) of samples or injected files under `model` */
-function setScores(model, list, floor) {
-    const lg = ml.unitLogits(model, floor);
-    list.forEach(d => { d.cvLogit = lg(d); d.cvScore = ml.sigmoid(d.cvLogit); });
+/**
+ * Give the models of one cross-validation the bias at which ML_THRESHOLD
+ * flags --fp of the held-out benign files (`benign`, each scored by the fold
+ * model that held it out), and set every scored item's logit as d[key], the
+ * way main.php takes it (mlLogitUnits()). Returns the bias.
+ */
+function calibrate(models, sets, benign, ctx) {
+    const floor = constant(ctx, 'ML_UNIT_FLOOR');
+    const bias = ml.calibrate(benign.map(d => d.cvLogitRows), constant(ctx, 'ML_THRESHOLD'), floor, opts.fp);
+    models.forEach(m => { m.bias = bias; });
+    sets.forEach(s => s.score.forEach(d => { d[s.key] = ml.unitMax(d[s.key + 'Rows'], floor, bias); }));
+    return bias;
 }
 
 /** Rule scores of the injected files as a scan would see them: where the host lives */
@@ -74,7 +121,7 @@ function ruleScoreInjected(injected, ctx) {
     ctx.analyzeData(rows.map(ctx.withMlScore), constant(ctx, 'Z_THRESHOLD')).forEach((d, i) => { injected[i].ruleScore = d.ruleScore; });
 }
 
-function printReport(mal, ben, clusters, lockbox, ctx) {
+function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     const threshold = constant(ctx, 'ML_THRESHOLD'), floor = constant(ctx, 'ML_FLOOR');
     const anomalyScore = constant(ctx, 'ANOMALY_SCORE'), criticalScore = constant(ctx, 'CRITICAL_SCORE');
     const line = (label, hit) => {
@@ -85,7 +132,8 @@ function printReport(mal, ben, clusters, lockbox, ctx) {
     console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique shells in ${clusters} clusters, ` +
         `${ben.length} unique benign files in ${new Set(ben.map(d => d.family)).size} families (whole families held out; ` +
         `the lockbox's ${lockbox.filter(d => d.label).length} shells and ${lockbox.filter(d => !d.label).length} benign files left out)`);
-    console.log(`${buckets} buckets, l2 ${opts.l2}, ${opts.epochs} epochs, benign cap ${opts.cap}/corpus, ${((Date.now() - t0) / 1000).toFixed(0)}s\n`);
+    console.log(`${buckets} buckets, ${opts.trees} trees of up to ${opts.leaves} leaves, learning rate ${opts.lr}, benign cap ${opts.cap}/corpus, ` +
+        `bias ${bias.toFixed(3)} (ml >= ${threshold} flags ${p1(opts.fp)}% of held-out benign files), ${((Date.now() - t0) / 1000).toFixed(0)}s\n`);
     line('rules only (anomaly)', d => d.ruleAnomaly);
     [0.5, 0.7, 0.8, 0.9, 0.95, 0.98].forEach(t => line(`ml >= ${t}${t === threshold ? ' (shipped)' : ''}`, d => d.cvScore >= t));
     line(`rules or ml >= ${threshold}`, d => d.ruleAnomaly || d.cvScore >= threshold);
@@ -280,39 +328,30 @@ async function train() {
         `${[...new Set(lockbox.filter(d => !d.label).map(d => d.family))].sort().join(', ')}`);
     const injected = await ml.injectSamples(samples, ml.featureKey());
     ruleScoreInjected(injected, ctx);
+    injected.forEach(x => { x.label = 1; });
     const devInjected = injected.filter(x => x.fold !== ml.LOCKBOX), boxInjected = injected.filter(x => x.fold === ml.LOCKBOX);
     log(`${injected.length} PHP shells injected into a legitimate file of their own fold`);
-    // --augment: the injected copies also train the models that don't hold them out
-    const augmented = args.augment ? injected.map(x => ({ label: 1, bits: x.bits, fold: x.fold, group: x.shell.group, corpus: x.shell.corpus, aug: true })) : [];
 
-    // One training set per fold (all the rest outside the lockbox), the final
+    // One model per fold (trained on the rest outside the lockbox), the final
     // model on everything (written by --write, and scored on its own training
     // files for the scorecard's capacity line), and with --lockbox one on
-    // everything outside the lockbox, scored on it
-    const packed = ml.pack(samples.concat(augmented));
-    const pool = mal.concat(augmented, ml.capPerCorpus(ben, opts.cap));
+    // everything outside the lockbox, scored on it. --augment: the injected
+    // copies also train the models that don't hold them out.
+    const rows = ml.layRows(samples.concat(injected));
+    const pool = mal.concat(args.augment ? injected : [], ml.capPerCorpus(ben, opts.cap));
     const devPool = pool.filter(d => d.fold !== ml.LOCKBOX);
-    const foldSets = Array.from({ length: opts.folds }, (_, f) => devPool.filter(d => d.fold !== f).map(d => d.idx));
-    const sets = foldSets.concat([pool.map(d => d.idx)], args.lockbox ? [devPool.map(d => d.idx)] : []);
-    const K = opts.hidden ? opts.ensemble : 1;
-    log(`training ${sets.length * K} models in parallel`);
-    const models = await trainSets(packed, sets, opts.seed);
+    const foldSets = Array.from({ length: opts.folds }, (_, f) => ({
+        name: 'fold ' + (f + 1), train: devPool.filter(d => d.fold !== f), score: dev.concat(devInjected).filter(d => d.fold === f), key: 'cvLogit',
+    }));
+    const sets = foldSets.concat([{ name: 'final', train: pool, score: pool, key: 'ownLogit' }],
+        args.lockbox ? [{ name: 'lockbox', train: devPool, score: lockbox.concat(boxInjected), key: 'cvLogit' }] : []);
+    log(`training ${sets.length} models on ${rows.count} rows (files and their units)`);
+    const models = await trainSets(rows, sets, opts.seed, ctx);
+    const bias = calibrate(models, sets, devBen, ctx);
     const finalModel = models[opts.folds];
-    const floor = constant(ctx, 'ML_UNIT_FLOOR');
-    const scoreFolds = foldModels => foldModels.forEach((model, f) =>
-        setScores(model, dev.filter(d => d.fold === f).concat(devInjected.filter(x => x.fold === f)), floor));
-    scoreFolds(models.slice(0, opts.folds));
-    // The fast scorer must agree with main.php's mlLogit() exactly (main.php
-    // runs a hidden-layer model only)
-    if (opts.hidden) {
-        const lg = ml.logits(models[0]);
-        samples.filter(d => d.hex).forEach(d => {
-            if (Math.abs(lg(d.bits) - ctx.mlLogit(d.hex, models[0])) > 1e-9) throw new Error('scorer mismatch on ' + d.id);
-        });
-    }
-    printReport(devMal, devBen, clusters, lockbox, ctx);
+    samples.concat(injected).forEach(d => { if (typeof d.cvLogit === 'number') d.cvScore = ml.sigmoid(d.cvLogit); });
+    printReport(devMal, devBen, clusters, lockbox, bias, ctx);
     printInjected(devInjected, ctx);
-    if (args.lockbox) setScores(models[opts.folds + 1], lockbox.concat(boxInjected), floor);
     if (args.dump) {
         const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, ruleScore: d.ruleScore, ml: d.cvScore, logit: d.cvLogit }, extra));
         const injectedLine = (x, extra) => line(x.shell, Object.assign({ id: x.shell.id + ' -> ' + x.host.id, host: x.host.corpus, injected: true, ruleScore: x.ruleScore, ml: x.cvScore, logit: x.cvLogit }, extra));
@@ -323,8 +362,8 @@ async function train() {
     }
 
     const cv = metrics(dev, devInjected, ctx);
-    const T = logit(constant(ctx, 'ML_THRESHOLD')), inSample = ml.unitLogits(finalModel, floor);
-    const own = list => p1(list.filter(d => inSample(d) >= T).length / list.length);
+    const T = logit(constant(ctx, 'ML_THRESHOLD'));
+    const own = list => p1(list.filter(d => d.ownLogit >= T).length / list.length);
     printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, [
         `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          shells ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
         `   false positives ${own(pool.filter(d => !d.label))}% (held out ${p1(cv.fp)}%)`,
@@ -337,18 +376,17 @@ async function train() {
     if (opts.repeat > 1) {
         const runs = [cv];
         for (let r = 1; r < opts.repeat; r++) {
-            log(`repeat ${r + 1}/${opts.repeat}: training ${foldSets.length * K} models in parallel`);
-            scoreFolds(await trainSets(packed, foldSets, opts.seed + r * K));
+            log(`repeat ${r + 1}/${opts.repeat}: training ${foldSets.length} models, seed ${opts.seed + r}`);
+            const b = calibrate(await trainSets(rows, foldSets, opts.seed + r, ctx), foldSets, devBen, ctx);
+            log(`repeat ${r + 1}/${opts.repeat}: bias ${b.toFixed(3)}`);
             runs.push(metrics(dev, devInjected, ctx));
         }
         printSpread(runs, ctx);
     }
     if (args.write) {
         // Key order matters: main.php checks the file against a fixed pattern
-        const m = finalModel;
-        const file = { features: featureVersion, buckets, hidden: m.hidden, scales: m.scales, b1: m.b1, w2: m.w2, b2: m.b2, weights: m.weights };
-        fs.writeFileSync(MODEL, JSON.stringify(file) + '\n');
-        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} buckets x ${m.hidden} hidden units, trained on ${pool.length} files, seed ${opts.seed}${K > 1 ? '..' + (opts.seed + K - 1) : ''})`);
+        fs.writeFileSync(MODEL, JSON.stringify(finalModel) + '\n');
+        console.log(`\nwrote ml-model.json (feature version ${featureVersion}, ${buckets} buckets, ${finalModel.trees} trees, trained on ${pool.length} files, seed ${opts.seed})`);
     }
     return 0;
 }
@@ -359,22 +397,28 @@ module.exports = {
     about: `
 Extracts features from every checked-out sample corpus (cached in
 test/corpora/.rows/, re-extracted when main.php's extractor changes), trains
-one model per cross-validation fold plus the final one in worker threads, and
-prints held-out detection and false-positive rates: overall, at several ML
-thresholds, combined with the rules, and per benign family. A lockbox of
-shell clusters and benign families stays out of cross-validation; score it
-(--lockbox) only to check a finished recipe, never to tune one.
+one model per cross-validation fold plus the final one with LightGBM
+(test/run setup --python installs it), sets their bias so that ML_THRESHOLD
+flags --fp of the held-out benign files, and prints held-out detection and
+false-positive rates: overall, at several ML thresholds, combined with the
+rules, and per benign family. A lockbox of shell clusters and benign
+families stays out of cross-validation; score it (--lockbox) only to check a
+finished recipe, never to tune one.
 
 Fetch the samples first: test/run setup --all (many GB).
 Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures() or
 ML_BUCKETS changes, so older installs refuse the new model.`,
     options: {
         folds: { type: 'string', default: '5', help: 'cross-validation folds' },
-        l2: { type: 'string', help: 'L2 penalty on the weights (default: 0.0001, or 0.0005 with --hidden 0)' },
-        epochs: { type: 'string', help: 'training epochs (default: 30 mini-batch, or 400 full-batch with --hidden 0)' },
-        hidden: { type: 'string', default: '16', help: 'hidden ReLU units (0: logistic regression, for comparison; main.php runs a hidden layer)' },
-        seed: { type: 'string', default: '1', help: 'random seed of a hidden-layer model (initial weights, batch order)' },
-        ensemble: { type: 'string', default: '3', help: 'hidden-layer models per fold, seeds --seed and up, averaged into one model' },
+        trees: { type: 'string', default: '400', help: 'boosting rounds (trees per model)' },
+        leaves: { type: 'string', default: '31', help: 'leaves per tree, at most 128' },
+        lr: { type: 'string', default: '0.05', help: 'learning rate (shrinkage per tree)' },
+        'min-leaf': { type: 'string', default: '20', help: 'training rows a leaf needs' },
+        colsample: { type: 'string', default: '0.5', help: 'share of the buckets each tree may split on' },
+        subsample: { type: 'string', default: '0.8', help: 'share of the rows each tree trains on' },
+        l2: { type: 'string', default: '1', help: 'L2 penalty on the leaf values' },
+        fp: { type: 'string', default: '0.01', help: 'share of held-out benign files ML_THRESHOLD flags (sets the model\'s bias)' },
+        seed: { type: 'string', default: '1', help: 'random seed (row and bucket sampling)' },
         repeat: { type: 'string', default: '1', help: 'cross-validate this many times with other seeds and report the spread' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
@@ -390,12 +434,12 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
     run(parsed) {
         args = parsed;
         opts = {
-            folds: parseInt(args.folds, 10), hidden: parseInt(args.hidden, 10), seed: parseInt(args.seed, 10), ensemble: parseInt(args.ensemble, 10),
-            repeat: parseInt(args.repeat, 10), cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
+            folds: parseInt(args.folds, 10), trees: parseInt(args.trees, 10), leaves: parseInt(args.leaves, 10), lr: parseFloat(args.lr),
+            minLeaf: parseInt(args['min-leaf'], 10), colsample: parseFloat(args.colsample), subsample: parseFloat(args.subsample), l2: parseFloat(args.l2), fp: parseFloat(args.fp),
+            seed: parseInt(args.seed, 10), repeat: parseInt(args.repeat, 10), cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
         };
-        opts.epochs = args.epochs ? parseInt(args.epochs, 10) : opts.hidden ? 30 : 400;
-        opts.l2 = args.l2 ? parseFloat(args.l2) : opts.hidden ? 0.0001 : 0.0005;
-        if (!opts.hidden && args.write) { console.log('--write needs a hidden layer: main.php runs no logistic regression'); return 1; }
+        if (!(opts.leaves >= 2 && opts.leaves <= 128)) { console.log('--leaves must be 2..128: a node names its children in two hex digits'); return 1; }
+        if (!(opts.fp > 0 && opts.fp < 1)) { console.log('--fp must be a share between 0 and 1, such as 0.01'); return 1; }
         buckets = phpConstant('ML_BUCKETS');
         featureVersion = phpConstant('ML_FEATURE_VERSION');
         t0 = Date.now();

@@ -1819,10 +1819,7 @@ function blacklist()
 function mlModelJson($url)
 {
     $json = trim((string) fetchText($url));
-    $num = '-?[0-9.]+(?:e[-+]?\d+)?';
-    $list = '\[(' . $num . '(?:,' . $num . ')*)\]';
-    if (!preg_match('/^\{"features":(\d+),"buckets":(\d+),"hidden":(\d+),"scales":' . $list . ',"b1":' . $list . ',"w2":' . $list .
-        ',"b2":' . $num . ',"weights":"([0-9a-f]+)"\}$/', $json, $m)) {
+    if (!preg_match('/^\{"features":(\d+),"buckets":(\d+),"trees":(\d+),"bias":-?[0-9.]+(?:e[-+]?\d+)?,"scale":[0-9.]+(?:e-?\d+)?,"shape":"([0-9a-f]+)","nodes":"([0-9a-f]*)","leaves":"([0-9a-f]+)"\}$/', $json, $m)) {
         trigger_error('ML model unavailable or malformed (' . $url . '); ML scoring is off for this scan, or update main.php if the model is newer', E_USER_WARNING);
         return 'null';
     }
@@ -1830,13 +1827,53 @@ function mlModelJson($url)
         trigger_error('ML model was trained for feature version ' . $m[1] . ' / ' . $m[2] . ' buckets, this main.php uses ' . ML_FEATURE_VERSION . ' / ' . ML_BUCKETS . '; update main.php. ML scoring is off for this scan', E_USER_WARNING);
         return 'null';
     }
-    $hidden = (int) $m[3];
-    if ($hidden < 1 || $hidden > 256 || strlen($m[7]) != 2 * ML_BUCKETS * $hidden
-        || substr_count($m[4], ',') + 1 != $hidden || substr_count($m[5], ',') + 1 != $hidden || substr_count($m[6], ',') + 1 != $hidden) {
+    if (!mlTreesValid((int) $m[3], $m[4], $m[5], strlen($m[6]) / 4)) {
         trigger_error('ML model is malformed (' . $url . '); ML scoring is off for this scan', E_USER_WARNING);
         return 'null';
     }
     return $json;
+}
+
+/**
+ * Whether a model's trees can be walked as the page walks them (mlLogit()):
+ * per tree, its leaf count (two hex digits in $shape) and one node fewer, each
+ * seven hex digits in $nodes: the bit it tests, below ML_BUCKETS, then the
+ * child for the bit unset and set. A child below 0x80 is a later node of the
+ * same tree, so every walk ends; from 0x80 up it is leaf (child - 0x80).
+ *
+ * @param int $trees
+ * @param string $shape
+ * @param string $nodes
+ * @param int|float $leaves leaf values in the file (four hex digits each)
+ * @return bool
+ */
+function mlTreesValid($trees, $shape, $nodes, $leaves)
+{
+    if ($trees < 1 || strlen($shape) != 2 * $trees) {
+        return false;
+    }
+    $n = 0;
+    $l = 0;
+    for ($t = 0; $t < $trees; $t++) {
+        $size = hexdec(substr($shape, 2 * $t, 2));
+        if ($size < 1 || $size > 0x80 || strlen($nodes) < 7 * ($n + $size - 1)) {
+            return false;
+        }
+        for ($i = 0; $i < $size - 1; $i++) {
+            $node = substr($nodes, 7 * ($n + $i), 7);
+            if (hexdec(substr($node, 0, 3)) >= ML_BUCKETS) {
+                return false;
+            }
+            foreach (array(hexdec(substr($node, 3, 2)), hexdec(substr($node, 5, 2))) as $c) {
+                if ($c < 0x80 ? ($c <= $i || $c >= $size - 1) : $c - 0x80 >= $size) {
+                    return false;
+                }
+            }
+        }
+        $n += $size - 1;
+        $l += $size;
+    }
+    return strlen($nodes) == 7 * $n && $leaves == $l;
 }
 
 /**
@@ -2784,16 +2821,18 @@ if (isset($_POST['ajax_action'])) {
                 return Math.round(score * 100) / 100;
             }
 
-            // Small ML model over the hashed token features from mlFeatures() in
-            // PHP (one bit per bucket): one hidden layer of ReLU units, int8
-            // first-layer weights as hex with one scale per unit, a sigmoid on top.
+            // ML model over the hashed token features from mlFeatures() in PHP
+            // (one bit per bucket): gradient-boosted decision trees whose leaf
+            // values add up to a logit with the model's bias, a sigmoid on top.
             // Trained and cross-validated by test/run train --write, which
             // writes ml-model.json; the server embeds it in the page as ML_MODEL
             // (null when unavailable or disabled).
-            // Score at or above which the model alone flags a file (a ranking
-            // score from training, not a calibrated probability). Set for recall:
-            // a missed webshell costs more than a false positive (test/run train
-            // reports the held-out rates)
+            // Score at or above which the model alone flags a file. Not a
+            // probability: training sets the model's bias so that this bar flags
+            // a fixed share of held-out benign files (test/run train --fp), which
+            // keeps it, the floors below and the ML points equally strict for
+            // every retrained model. Set for recall: a missed webshell costs more
+            // than a false positive (test/run train reports the held-out rates)
             const ML_THRESHOLD = 0.8;
             // The ML score adds threat points: none at or below ML_FLOOR, rising
             // linearly to ANOMALY_SCORE (the anomaly / HIGH RISK bar) at
@@ -2815,8 +2854,10 @@ if (isset($_POST['ajax_action'])) {
             // about 37 round to exactly 1), so points on the probability would
             // leave their order to the rule score, which grows with file size.
             // The logit keeps telling them apart. Changes the order of critical
-            // files only (test/run train sweeps it).
-            const ML_LOGIT_POINTS = 2;
+            // files only (test/run train sweeps it). Kept low enough that the
+            // model alone never lifts a file to the 100 a blacklist or MHR hit
+            // gets.
+            const ML_LOGIT_POINTS = 4;
             // Above CRITICAL_SCORE the rule score counts only logarithmically
             // (rulePoints()), so a big framework file, which collects a weight
             // for every needle it matches, can't outrank a shell the model is sure
@@ -2861,55 +2902,74 @@ if (isset($_POST['ajax_action'])) {
                 else pts = CRITICAL_SCORE + perLogit * (z - ML_CRITICAL_LOGIT);
                 return Math.round(pts * 100) / 100;
             }
-            const _mlWeightCache = new Map();
             // Hex digit -> value by char code: parseInt() per digit was 36x slower
             const _mlNibble = new Uint8Array(128);
             '0123456789abcdef'.split('').forEach(function (c, i) {
                 _mlNibble[c.charCodeAt(0)] = i;
                 _mlNibble[c.toUpperCase().charCodeAt(0)] = i;
             });
+            // In a tree's nodes, a child from ML_LEAF up is leaf (child - ML_LEAF)
+            const ML_LEAF = 0x80;
+            const _mlTreeCache = new WeakMap();
+
+            /**
+             * A model's trees as arrays, decoded from ml-model.json's hex once.
+             * Per tree: its leaf count (shape), one node fewer in preorder, each
+             * the bit it tests (feat) and its child for the bit unset and set,
+             * and its leaf values, int16 times the model's scale. main.php's
+             * mlTreesValid() has checked the layout.
+             * @param {Object} model
+             * @return {Object}
+             */
+            function mlTrees(model) {
+                let t = _mlTreeCache.get(model);
+                if (t) return t;
+                const nodes = model.nodes.length / 7, leaves = model.leaves.length / 4;
+                t = { shape: new Uint8Array(model.trees), feat: new Uint16Array(nodes), unset: new Uint8Array(nodes), set: new Uint8Array(nodes), leaf: new Float64Array(leaves) };
+                for (let i = 0; i < model.trees; i++) t.shape[i] = parseInt(model.shape.substr(i * 2, 2), 16);
+                for (let i = 0; i < nodes; i++) {
+                    t.feat[i] = parseInt(model.nodes.substr(i * 7, 3), 16);
+                    t.unset[i] = parseInt(model.nodes.substr(i * 7 + 3, 2), 16);
+                    t.set[i] = parseInt(model.nodes.substr(i * 7 + 5, 2), 16);
+                }
+                for (let i = 0; i < leaves; i++) {
+                    const q = parseInt(model.leaves.substr(i * 4, 4), 16);
+                    t.leaf[i] = (q >= 0x8000 ? q - 0x10000 : q) * model.scale;
+                }
+                _mlTreeCache.set(model, t);
+                return t;
+            }
 
             /**
              * ML webshell logit: the model's log-odds that a file is a shell
-             * (mlProbability() turns it into a 0..1 score). The scoring keeps the
-             * logit, because near 1 a probability loses the difference between
-             * sure and very sure (see ML_LOGIT_POINTS).
+             * (mlProbability() turns it into a 0..1 score), its bias plus the
+             * leaf each tree's walk ends in. The scoring keeps the logit,
+             * because near 1 a probability loses the difference between sure and
+             * very sure (see ML_LOGIT_POINTS).
              * @param {string} hex   ml_features bitmap from the server
              * @param {Object} model defaults to ML_MODEL
              * @return {number|null} null when there is nothing to score
              */
             function mlLogit(hex, model) {
                 model = model || (typeof ML_MODEL !== 'undefined' ? ML_MODEL : null);
-                if (!hex || !model || !model.weights) return null;
-                const H = model.hidden;
-                // First-layer weights, bucket-major: w[bucket * H + unit]
-                let w = _mlWeightCache.get(model.weights);
-                if (!w) {
-                    w = new Int8Array(model.weights.length / 2);
-                    for (let i = 0; i < w.length; i++) w[i] = parseInt(model.weights.substr(i * 2, 2), 16);
-                    _mlWeightCache.clear();
-                    _mlWeightCache.set(model.weights, w);
-                }
+                if (!hex || !model || !model.shape) return null;
                 // A bitmap from a different ML_BUCKETS than the model was trained with
-                if (hex.length * 4 * H !== w.length) return null;
-                const acc = new Int32Array(H);
-                const add = function (bit) {
-                    for (let j = 0, o = bit * H; j < H; j++) acc[j] += w[o + j];
-                };
-                for (let i = 0, k = 0; i < hex.length; i++, k += 4) {
-                    const nibble = _mlNibble[hex.charCodeAt(i) & 127];
-                    if (nibble === 0) continue;
-                    if (nibble & 1) add(k);
-                    if (nibble & 2) add(k + 1);
-                    if (nibble & 4) add(k + 2);
-                    if (nibble & 8) add(k + 3);
+                if (hex.length * 4 !== model.buckets) return null;
+                const t = mlTrees(model);
+                let z = 0;
+                for (let k = 0, n = 0, l = 0; k < t.shape.length; k++) {
+                    // From the root (node 0; a one-leaf tree has none) down to a leaf
+                    let c = t.shape[k] > 1 ? 0 : ML_LEAF;
+                    while (c < ML_LEAF) {
+                        const i = n + c, f = t.feat[i];
+                        c = (_mlNibble[hex.charCodeAt(f >> 2) & 127] >> (f & 3)) & 1 ? t.set[i] : t.unset[i];
+                    }
+                    z += t.leaf[l + c - ML_LEAF];
+                    n += t.shape[k] - 1;
+                    l += t.shape[k];
                 }
-                let z = model.b2;
-                for (let j = 0; j < H; j++) {
-                    const h = model.b1[j] + acc[j] * model.scales[j];
-                    if (h > 0) z += model.w2[j] * h;
-                }
-                return z;
+                // The bias last: the trainer adds it to the leaves' sum the same way
+                return z + model.bias;
             }
 
             /** The 0..1 ML score for a logit; null stays null */

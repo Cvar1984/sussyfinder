@@ -11,13 +11,13 @@ test/run all              # unit tests, benchmark and browser test: run before a
 
 | Command | What it does | Needs |
 | ------- | ------------ | ----- |
-| `test/run setup` | Fetches the benchmark samples. `--all` fetches every sample (for `train`), `--phtest` fetches the legacy PHP builds, and `--docker` pulls the PHP images `matrix` uses | git, Docker for `--docker` |
+| `test/run setup` | Fetches the benchmark samples. `--all` fetches every sample (for `train`), `--python` installs the Python packages `train` needs in `test/.venv`, `--phtest` fetches the legacy PHP builds, and `--docker` pulls the PHP images `matrix` uses | git, Python 3 for `--python`, Docker for `--docker` |
 | `test/run unit` | Unit tests, in seconds. In PHP: the detectors on snippets, the directory listing, model-file checks. In JS: the ML pipeline's pieces and the scoring block's threshold handling | php |
 | `test/run bench` | Detection benchmark on the local php: the PHP self-check, then detection and false-positive rates on the benchmark samples. `--list` names misses and false positives | php, benchmark samples |
 | `test/run matrix` | `bench` plus a page/AJAX check on every PHP version × php.ini profile, in Docker, ending in one table | Docker, benchmark samples |
 | `test/run ui` | The page in headless Chrome with real mouse and keyboard events | php, Chrome or Chromium (`CHROME_BIN`) |
 | `test/run perf` | Scan time and browser memory through the real page, on a copy of benign releases | php, Chrome or Chromium, checked-out corpora |
-| `test/run train` | Trains and cross-validates the ML model; `--write` updates `ml-model.json` | php, every sample (`setup --all`) |
+| `test/run train` | Trains and cross-validates the ML model; `--write` updates `ml-model.json` | php, every sample (`setup --all`), LightGBM (`setup --python`) |
 | `test/run whitelist` | Adds the release files the scanner comes near flagging to `whitelist.txt` (never one that is blacklisted or in a shell corpus); `--write` saves it | php, every sample (`setup --all`) |
 | `test/run all` | `unit`, `bench` and `ui` (with `--matrix`, `matrix` too), with a summary | as above |
 
@@ -45,7 +45,9 @@ test/
 │   ├── targets.js      local php or Docker containers, php.ini profiles
 │   ├── webcheck.js     the page/AJAX check inside a container
 │   ├── browser.js      headless Chrome over the DevTools protocol (ui, perf)
-│   └── ml.js           the ML pipeline: features, samples, folds, training, quantization
+│   ├── ml.js           the ML pipeline: features, samples, folds, rows, the tree scorer
+│   └── gbdt.py         trains the trees with LightGBM and writes them as ml-model.json holds them
+├── requirements.txt    the Python packages train needs, pinned (setup --python puts them in .venv/)
 ├── php/                PHP-side jobs that main.php is included into (PHP 4.3-safe)
 │   ├── extract.php     feature rows for every file in some directories
 │   └── selfcheck.php   detector snippets, listing fixture, model files
@@ -63,6 +65,7 @@ test/
 - **The benchmark** (`lib/benchmark.js`) is the same code for `bench` and `matrix`. Only the target differs: the local php, or containers that mount the repository read-only, so a blacklist hit can't delete samples.
 - **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label, never checked out), `release = false` (not added to `whitelist.txt` by `test/run whitelist`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
 - **Feature rows are cached** per corpus commit in `corpora/.rows/`. They are re-extracted only when `main.php`'s extractor or `php/extract.php` changes.
+- **Training** splits the work: Node (`lib/ml.js`) builds the samples, folds and feature rows; Python (`lib/gbdt.py`) trains the trees with LightGBM, rounds their leaves as `ml-model.json` stores them and scores with the rounded trees; Node then sets the bias at which `ML_THRESHOLD` flags `--fp` of the held-out benign files. Every run checks that `main.php`'s `mlLogit()` gives the same scores.
 
 ## Adding things
 

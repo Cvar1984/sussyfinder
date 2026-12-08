@@ -1,14 +1,13 @@
 // The ML pipeline as plain functions, used by `test/run train` and tested by
 // `test/run unit`: feature extraction with a per-corpus cache, sample
 // building (labels, de-duplication), shell clustering, stable folds and caps,
-// hidden-layer (and, for comparison, logistic-regression) training on packed
-// features in worker threads, int8 quantization and the scorer that mirrors
-// main.php's mlLogit().
+// the feature rows that test/lib/gbdt.py trains gradient-boosted trees on, and
+// the tree scorer that mirrors main.php's mlLogit().
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
-const { MAIN, PHP_JOBS, ROW_CACHE: CACHE_DIR } = require('./paths');
+const { spawn, spawnSync } = require('child_process');
+const { MAIN, PHP_JOBS, ROW_CACHE: CACHE_DIR, VENV_PYTHON } = require('./paths');
 const { phpJob, runResumable, execAsync, readRows } = require('./php');
 const { isHost, pairUp, runInjection } = require('./inject');
 const { tempDir } = require('./cleanup');
@@ -242,229 +241,144 @@ async function injectSamples(samples, key) {
     });
 }
 
-// --- Training ---
+// --- Training (gradient-boosted trees) ---
+
+const GBDT_PY = path.join(__dirname, 'gbdt.py');
+// A child at or above LEAF is a leaf; see test/lib/gbdt.py and main.php's mlLogit()
+const LEAF = 0x80;
+/** The Python with LightGBM: test/.venv (test/run setup --python), else python3 */
+const python = () => fs.existsSync(VENV_PYTHON) ? VENV_PYTHON : 'python3';
+/** Whether that Python can import what test/lib/gbdt.py needs */
+const trainerAvailable = () => spawnSync(python(), ['-I', '-c', 'import lightgbm, numpy, scipy'], { stdio: 'ignore' }).status === 0;
 
 /**
- * All samples' feature bits in one shared array (offsets per sample) with
- * their labels: training walks contiguous memory, and worker threads share it.
- * Sets d.idx on each sample.
+ * Every feature row the trees see, as one sparse binary matrix: each item's
+ * whole file, followed by its units. Items are samples or injected files;
+ * each gets its rows [r0, r1), r0 being the whole file. A file row carries
+ * the item's label, a unit row label 0 (benign units train as negatives).
  */
-function pack(samples) {
-    const total = samples.reduce((n, d) => n + d.bits.length, 0);
-    const bits = new Uint16Array(new SharedArrayBuffer(total * 2));
-    const offsets = new Uint32Array(new SharedArrayBuffer((samples.length + 1) * 4));
-    const labels = new Uint8Array(new SharedArrayBuffer(samples.length));
-    let o = 0;
-    samples.forEach((d, i) => { d.idx = i; offsets[i] = o; bits.set(d.bits, o); o += d.bits.length; labels[i] = d.label; });
-    offsets[samples.length] = o;
-    return { bits, offsets, labels };
-}
-
-/**
- * Logistic regression on binary features, full-batch Adam, class-balanced
- * loss, L2 on the weights. `indices` picks (and orders) the training samples.
- */
-function train({ bits, offsets, labels }, indices, { buckets, epochs, l2, lr = 0.05 }) {
-    const w = new Float64Array(buckets), m = new Float64Array(buckets), v = new Float64Array(buckets), g = new Float64Array(buckets);
-    let b = 0, mb = 0, vb = 0;
-    const n = indices.length;
-    let pos = 0;
-    for (let i = 0; i < n; i++) pos += labels[indices[i]];
-    const cw = [n / (2 * (n - pos)), n / (2 * pos)];
-    const b1 = 0.9, b2 = 0.999, eps = 1e-8;
-    for (let e = 1; e <= epochs; e++) {
-        g.fill(0);
-        let gb = 0;
-        for (let i = 0; i < n; i++) {
-            const r = indices[i], lo = offsets[r], hi = offsets[r + 1], y = labels[r];
-            let z = b;
-            for (let k = lo; k < hi; k++) z += w[bits[k]];
-            const err = (1 / (1 + Math.exp(-z)) - y) * cw[y] / n;
-            gb += err;
-            for (let k = lo; k < hi; k++) g[bits[k]] += err;
-        }
-        const c1 = 1 - Math.pow(b1, e), c2 = 1 - Math.pow(b2, e);
-        for (let k = 0; k < buckets; k++) {
-            const gk = g[k] + l2 * w[k];
-            m[k] = b1 * m[k] + (1 - b1) * gk;
-            v[k] = b2 * v[k] + (1 - b2) * gk * gk;
-            w[k] -= lr * (m[k] / c1) / (Math.sqrt(v[k] / c2) + eps);
-        }
-        mb = b1 * mb + (1 - b1) * gb;
-        vb = b2 * vb + (1 - b2) * gb * gb;
-        b -= lr * (mb / c1) / (Math.sqrt(vb / c2) + eps);
+function layRows(items) {
+    let n = 0, nnz = 0;
+    for (const d of items) {
+        d.r0 = n;
+        n += 1 + (d.unitBits ? d.unitBits.length : 0);
+        d.r1 = n;
+        nnz += d.bits.length + (d.unitBits || []).reduce((a, u) => a + u.length, 0);
     }
-    return { w, b };
+    const indptr = new Uint32Array(n + 1), indices = new Uint16Array(nnz), label = new Uint8Array(n);
+    let r = 0, o = 0;
+    const put = bits => { indptr[r++] = o; indices.set(bits, o); o += bits.length; };
+    for (const d of items) { label[d.r0] = d.label; put(d.bits); (d.unitBits || []).forEach(put); }
+    indptr[n] = o;
+    return { count: n, indptr, indices, label };
 }
 
+const writeArray = (file, a) => fs.writeFileSync(file, Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+
 /**
- * One hidden layer: ReLU units over the binary features, a sigmoid on top.
- * Mini-batch Adam with a class-balanced loss and L2 on the weights; only the
- * first-layer rows a batch touches are updated (lazy Adam), since a file sets
- * a few hundred of the buckets. Seeded, so a run is reproducible.
- * W1 is bucket-major: W1[bit * hidden + j].
+ * One LightGBM model per set (test/lib/gbdt.py), on `threads` cores: a set
+ * is { name, seed, train, score } with train and score row indices
+ * (Uint32Array). Resolves to [{ model, logits }]: the model in
+ * ml-model.json's form (leaves rounded as it stores them) and the logits of
+ * the set's score rows under it. `log` gets the trainer's progress lines.
  */
-function trainMlp({ bits, offsets, labels }, indices, { buckets, hidden: H, epochs, l2, lr = 0.003, batch = 256, seed = 1 }) {
-    let st = seed >>> 0;
-    const rand = () => { st = (st + 0x6D2B79F5) >>> 0; let t = st; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-    const W1 = new Float32Array(buckets * H), b1 = new Float32Array(H).fill(0.01), W2 = new Float32Array(H);
-    for (let i = 0; i < W1.length; i++) W1[i] = (rand() - 0.5) * 0.1;
-    for (let j = 0; j < H; j++) W2[j] = (rand() - 0.5) * 2 / Math.sqrt(H);
-    let b2 = 0;
-    const m1 = new Float32Array(W1.length), v1 = new Float32Array(W1.length);
-    const mb1 = new Float32Array(H), vb1 = new Float32Array(H), mW2 = new Float32Array(H), vW2 = new Float32Array(H);
-    let mb2 = 0, vb2 = 0;
-    const n = indices.length;
-    let pos = 0;
-    for (let i = 0; i < n; i++) pos += labels[indices[i]];
-    const cw = [n / (2 * (n - pos)), n / (2 * pos)];
-    const B1 = 0.9, B2 = 0.999, eps = 1e-8;
-    const order = Int32Array.from(indices), h = new Float32Array(H), gh = new Float32Array(H);
-    const g1 = new Float32Array(W1.length), touched = new Uint8Array(buckets), rows = new Int32Array(buckets);
-    const gb1 = new Float32Array(H), gW2 = new Float32Array(H);
-    let step = 0;
-    const adam = (w, m, v, k, g, c1, c2) => { m[k] = B1 * m[k] + (1 - B1) * g; v[k] = B2 * v[k] + (1 - B2) * g * g; w[k] -= lr * (m[k] / c1) / (Math.sqrt(v[k] / c2) + eps); };
-    for (let e = 0; e < epochs; e++) {
-        for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = order[i]; order[i] = order[j]; order[j] = t; }
-        for (let s0 = 0; s0 < n; s0 += batch) {
-            const s1 = Math.min(n, s0 + batch);
-            let nrows = 0, gb2 = 0;
-            gb1.fill(0); gW2.fill(0);
-            for (let s = s0; s < s1; s++) {
-                const r = order[s], lo = offsets[r], hi = offsets[r + 1], y = labels[r];
-                for (let j = 0; j < H; j++) h[j] = b1[j];
-                for (let k = lo; k < hi; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) h[j] += W1[o + j]; }
-                let z = b2;
-                for (let j = 0; j < H; j++) { if (h[j] < 0) h[j] = 0; z += W2[j] * h[j]; }
-                const err = (1 / (1 + Math.exp(-z)) - y) * cw[y] / (s1 - s0);
-                gb2 += err;
-                for (let j = 0; j < H; j++) { gW2[j] += err * h[j]; gh[j] = h[j] > 0 ? err * W2[j] : 0; gb1[j] += gh[j]; }
-                for (let k = lo; k < hi; k++) {
-                    const bit = bits[k], o = bit * H;
-                    if (!touched[bit]) { touched[bit] = 1; rows[nrows++] = bit; }
-                    for (let j = 0; j < H; j++) g1[o + j] += gh[j];
-                }
-            }
-            step++;
-            const c1 = 1 - Math.pow(B1, step), c2 = 1 - Math.pow(B2, step);
-            for (let q = 0; q < nrows; q++) {
-                const o = rows[q] * H;
-                for (let j = 0; j < H; j++) { adam(W1, m1, v1, o + j, g1[o + j] + l2 * W1[o + j], c1, c2); g1[o + j] = 0; }
-                touched[rows[q]] = 0;
-            }
-            for (let j = 0; j < H; j++) { adam(b1, mb1, vb1, j, gb1[j], c1, c2); adam(W2, mW2, vW2, j, gW2[j] + l2 * W2[j], c1, c2); }
-            mb2 = B1 * mb2 + (1 - B1) * gb2; vb2 = B2 * vb2 + (1 - B2) * gb2 * gb2;
-            b2 -= lr * (mb2 / c1) / (Math.sqrt(vb2 / c2) + eps);
-        }
+async function trainTrees(rows, sets, params, { threads = os.cpus().length, log = () => {} } = {}) {
+    if (!rows.dir) {
+        rows.dir = tempDir('gbdt');
+        writeArray(path.join(rows.dir, 'indptr.u32'), rows.indptr);
+        writeArray(path.join(rows.dir, 'indices.u16'), rows.indices);
+        writeArray(path.join(rows.dir, 'label.u8'), rows.label);
     }
-    return { hidden: H, W1, b1, W2, b2 };
+    const job = fs.mkdtempSync(path.join(rows.dir, 'job-'));
+    sets.forEach((s, i) => {
+        writeArray(path.join(job, `set-${i}.train.u32`), s.train);
+        writeArray(path.join(job, `set-${i}.score.u32`), s.score);
+    });
+    fs.writeFileSync(path.join(job, 'job.json'), JSON.stringify({ rows: rows.dir, threads, params, sets: sets.map(s => ({ name: s.name, seed: s.seed })) }));
+    await new Promise((resolve, reject) => {
+        const p = spawn(python(), ['-I', GBDT_PY, job], { stdio: ['ignore', 'pipe', 'inherit'] });
+        let rest = '';
+        p.stdout.on('data', chunk => { const lines = (rest + chunk).split('\n'); rest = lines.pop(); lines.forEach(log); });
+        p.on('error', e => reject(new Error(`${python()}: ${e.message} (test/run setup --python installs LightGBM)`)));
+        p.on('close', code => code ? reject(new Error(`gbdt.py exited with ${code} (test/run setup --python installs LightGBM)`)) : resolve());
+    });
+    return sets.map((s, i) => {
+        const model = JSON.parse(fs.readFileSync(path.join(job, `set-${i}.model.json`), 'utf8'));
+        const buf = fs.readFileSync(path.join(job, `set-${i}.score.f64`));
+        return { model, logits: new Float64Array(buf.buffer, buf.byteOffset, buf.byteLength / 8) };
+    });
 }
 
-/**
- * Train one model per index list, each in its own worker thread, all at once.
- * `opts` is one options object for all, or an array with one per list.
- */
-function trainParallel(packed, indexLists, opts) {
-    return Promise.all(indexLists.map((indices, i) => new Promise((resolve, reject) => {
-        const shared = new Int32Array(new SharedArrayBuffer(indices.length * 4));
-        shared.set(indices);
-        const worker = new Worker(__filename, { workerData: { packed, indices: shared, opts: Array.isArray(opts) ? opts[i] : opts } });
-        worker.once('message', resolve);
-        worker.once('error', reject);
-        worker.once('exit', code => { if (code) reject(new Error('training worker exited with ' + code)); });
-    })));
-}
-if (!isMainThread && workerData && workerData.packed) {
-    const o = workerData.opts;
-    if (o.hidden > 0) parentPort.postMessage(trainMlp(workerData.packed, workerData.indices, o));
-    else { const model = train(workerData.packed, workerData.indices, o); parentPort.postMessage(model, [model.w.buffer]); }
-}
+const logit = p => Math.log(p / (1 - p));
 
 /**
- * Hidden-layer models trained alike (different seeds) as one model whose
- * output logit is the mean of theirs: the hidden units side by side, the
- * output weights and bias averaged. main.php runs it like any other model.
+ * main.php's mlLogitUnits() on a file's row logits under a model of bias 0
+ * (rows[0] the whole file's, then its units'), with `bias` added as main.php
+ * adds it: the file's logit, raised by any unit's that clears `floor` (a 0..1
+ * score) by itself
  */
-function mergeEnsemble(models) {
-    if (models.length === 1) return models[0];
-    const K = models.length, H = models.reduce((n, m) => n + m.hidden, 0), buckets = models[0].W1.length / models[0].hidden;
-    const W1 = new Float32Array(buckets * H), b1 = [], W2 = [];
-    let at = 0;
-    for (const m of models) {
-        for (let i = 0; i < buckets; i++) for (let j = 0; j < m.hidden; j++) W1[i * H + at + j] = m.W1[i * m.hidden + j];
-        for (let j = 0; j < m.hidden; j++) { b1.push(m.b1[j]); W2.push(m.W2[j] / K); }
-        at += m.hidden;
+function unitMax(rows, floor, bias = 0) {
+    const min = logit(floor);
+    let z = rows[0] + bias;
+    for (let r = 1; r < rows.length; r++) {
+        const u = rows[r] + bias;
+        if (u >= min && u > z) z = u;
     }
-    return { hidden: H, W1, b1, W2, b2: models.reduce((z, m) => z + m.b2, 0) / K };
+    return z;
 }
 
 /**
- * The model without its dead units: a unit whose first-layer weights are all
- * (near) zero outputs the constant max(0, b1), which moves into b2. Scores
- * are unchanged; main.php just has fewer units to add up.
+ * The bias at which `threshold` (unitMax() at `floor`) flags at most `fp` of
+ * these files, given each one's row logits under a model of bias 0. A larger
+ * bias flags more, so the largest such bias is found by bisection.
  */
-function pruneDead(model) {
-    const H = model.hidden, buckets = model.W1.length / H, keep = [];
-    let b2 = model.b2;
-    for (let j = 0; j < H; j++) {
-        let max = 0;
-        for (let o = j; o < model.W1.length; o += H) max = Math.max(max, Math.abs(model.W1[o]));
-        if (max > 1e-6) keep.push(j); else b2 += model.W2[j] * Math.max(0, model.b1[j]);
+function calibrate(rowsList, threshold, floor, fp) {
+    const T = logit(threshold);
+    const flagged = bias => rowsList.reduce((n, rows) => n + (unitMax(rows, floor, bias) >= T), 0) / rowsList.length;
+    let lo = -50, hi = 50;
+    for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (flagged(mid) <= fp) lo = mid;
+        else hi = mid;
     }
-    if (keep.length === H || !keep.length) return model;
-    const K = keep.length, W1 = new Float32Array(buckets * K);
-    for (let i = 0; i < buckets; i++) keep.forEach((j, t) => { W1[i * K + t] = model.W1[i * H + j]; });
-    return { hidden: K, W1, b1: keep.map(j => model.b1[j]), W2: keep.map(j => model.W2[j]), b2 };
+    return lo;
 }
 
-/** int8 values as hex, two's complement */
-const toHex = q => Array.from(q, x => ((x + 256) % 256).toString(16).padStart(2, '0')).join('');
-const fromHex = hex => { const w = new Int8Array(hex.length / 2); for (let i = 0; i < w.length; i++) w[i] = parseInt(hex.substr(i * 2, 2), 16); return w; };
-
-/**
- * Weights as ml-model.json holds them. A hidden-layer model (what main.php
- * runs) keeps its first layer as int8 hex, bucket-major, with one scale per
- * hidden unit, and the small rest (biases, output weights) as numbers. A
- * logistic regression (--hidden 0, for comparison only) is int8 hex plus
- * one scale and a bias.
- */
-function quantize(model) {
-    const round = a => Array.from(a, x => +x.toPrecision(6));
-    if (model.hidden) {
-        const H = model.hidden, scales = new Array(H).fill(0), q = new Int8Array(model.W1.length);
-        for (let i = 0; i < model.W1.length; i++) scales[i % H] = Math.max(scales[i % H], Math.abs(model.W1[i]));
-        for (let j = 0; j < H; j++) scales[j] = +((scales[j] / 127) || 1).toPrecision(6);
-        for (let i = 0; i < model.W1.length; i++) q[i] = Math.round(model.W1[i] / scales[i % H]);
-        return { hidden: H, scales, b1: round(model.b1), w2: round(model.W2), b2: +model.b2.toPrecision(6), weights: toHex(q) };
+/** A model file's trees as arrays (main.php's mlTrees()) */
+function trees(model) {
+    const nodes = model.nodes.length / 7, leaves = model.leaves.length / 4;
+    const t = { shape: new Uint8Array(model.trees), feat: new Uint16Array(nodes), unset: new Uint8Array(nodes), set: new Uint8Array(nodes), leaf: new Float64Array(leaves) };
+    for (let i = 0; i < model.trees; i++) t.shape[i] = parseInt(model.shape.substr(i * 2, 2), 16);
+    for (let i = 0; i < nodes; i++) {
+        t.feat[i] = parseInt(model.nodes.substr(i * 7, 3), 16);
+        t.unset[i] = parseInt(model.nodes.substr(i * 7 + 3, 2), 16);
+        t.set[i] = parseInt(model.nodes.substr(i * 7 + 5, 2), 16);
     }
-    let max = 0;
-    for (const x of model.w) max = Math.max(max, Math.abs(x));
-    const scale = max / 127 || 1;
-    return { scale: +scale.toPrecision(6), bias: +model.b.toPrecision(6), weights: toHex(Array.from(model.w, x => Math.round(x / scale))) };
+    for (let i = 0; i < leaves; i++) {
+        const q = parseInt(model.leaves.substr(i * 4, 4), 16);
+        t.leaf[i] = (q >= 0x8000 ? q - 0x10000 : q) * model.scale;
+    }
+    return t;
 }
 
 const sigmoid = z => 1 / (1 + Math.exp(-z));
 
 /** main.php's mlLogit() arithmetic on decoded bits (test/run unit checks they agree) */
 function logits(model) {
-    const w = fromHex(model.weights);
-    if (model.hidden) {
-        const H = model.hidden, acc = new Int32Array(H);
-        return bits => {
-            acc.fill(0);
-            for (let k = 0; k < bits.length; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) acc[j] += w[o + j]; }
-            let z = model.b2;
-            for (let j = 0; j < H; j++) { const h = model.b1[j] + acc[j] * model.scales[j]; if (h > 0) z += model.w2[j] * h; }
-            return z;
-        };
-    }
-    return bits => { let s = 0; for (let k = 0; k < bits.length; k++) s += w[bits[k]]; return model.bias + s * model.scale; };
-}
-
-/** The 0..1 score on decoded bits */
-function scorer(model) {
-    const lg = logits(model);
-    return bits => sigmoid(lg(bits));
+    const t = trees(model), has = new Uint8Array(0x1000);
+    return bits => {
+        for (let k = 0; k < bits.length; k++) has[bits[k]] = 1;
+        let z = 0;
+        for (let k = 0, n = 0, l = 0; k < t.shape.length; k++) {
+            let c = t.shape[k] > 1 ? 0 : LEAF;
+            while (c < LEAF) { const i = n + c; c = has[t.feat[i]] ? t.set[i] : t.unset[i]; }
+            z += t.leaf[l + c - LEAF];
+            n += t.shape[k] - 1;
+            l += t.shape[k];
+        }
+        for (let k = 0; k < bits.length; k++) has[bits[k]] = 0;
+        return z + model.bias;
+    };
 }
 
 /**
@@ -475,7 +389,7 @@ function scorer(model) {
  * 0..1 score.
  */
 function unitLogits(model, floor) {
-    const lg = logits(model), min = Math.log(floor / (1 - floor));
+    const lg = logits(model), min = logit(floor);
     return d => {
         let z = lg(d.bits);
         if (d.unitBits) for (const u of d.unitBits) { const s = lg(u); if (s >= min && s > z) z = s; }
@@ -485,5 +399,5 @@ function unitLogits(model, floor) {
 
 module.exports = {
     CACHE_DIR, LOCKBOX, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    pack, train, trainMlp, trainParallel, mergeEnsemble, pruneDead, quantize, sigmoid, logits, scorer, unitLogits,
+    layRows, trainerAvailable, trainTrees, unitMax, calibrate, sigmoid, logits, unitLogits,
 };

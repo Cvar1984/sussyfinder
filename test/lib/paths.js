@@ -13,5 +13,8 @@ module.exports = {
     CORPORA: path.join(TEST, 'corpora'),             // sample submodules: positive/ (webshells), noise/ (legit code)
     ROW_CACHE: path.join(TEST, 'corpora', '.rows'),  // extracted features, one file per corpus commit
     PHTEST: path.join(TEST, 'PHTest'),               // Docker images for every PHP version (submodule)
+    REQUIREMENTS: path.join(TEST, 'requirements.txt'), // the Python packages train needs (LightGBM)
+    VENV: path.join(TEST, '.venv'),                  // their virtualenv (setup --python)
+    VENV_PYTHON: path.join(TEST, '.venv', 'bin', 'python'),
     MAX_BUFFER: 1 << 28,
 };

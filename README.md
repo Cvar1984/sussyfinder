@@ -110,15 +110,13 @@ $$
 
 ### ML score
 
-`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a small neural network over the set bits: one hidden layer of ReLU units $h_j$, whose first-layer weights $w_{ij}$ are stored as int8 with one scale $s_j$ per unit, and a logit $\ell$ that a sigmoid turns into the score $P$:
+`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a set of gradient-boosted decision trees over the set bits. Each tree tests one bit per node on its way from the root to a leaf, and the leaves a file reaches add up, with the model's bias $b$, to its logit $\ell$, which a sigmoid turns into the score $P$:
 
 $$
-h_j = \max\left(0,\ b_j + s_j \sum_{i \in \mathrm{bits}} w_{ij}\right), \qquad \ell = b_0 + \sum_j v_j h_j, \qquad P = \sigma(\ell) = \frac{1}{1 + e^{-\ell}}
+\ell = b + \sum_t v_t(\mathrm{bits}), \qquad P = \sigma(\ell) = \frac{1}{1 + e^{-\ell}}
 $$
 
-A hidden layer lets features count together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express.
-
-The shipped layer is three networks trained from different random starts, placed side by side with their output weights averaged. One network's result depends on its start; the average doesn't, and catches more. Units that training switched off for good are dropped from the file.
+A path through a tree tests several bits together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express, and each tree corrects the ones before it. The leaf values $v_t$ are stored as int16 with one scale for the whole model. Training sets $b$ so that `ML_THRESHOLD` flags a fixed share of the benign files the model never saw (`test/run train --fp`), so $P$ is not a probability, and every threshold below keeps its strictness when the model is retrained.
 
 A shell injected into a large legitimate file is diluted by the code around it, so each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
 
