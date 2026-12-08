@@ -385,6 +385,25 @@ function mergeEnsemble(models) {
     return { hidden: H, W1, b1, W2, b2: models.reduce((z, m) => z + m.b2, 0) / K };
 }
 
+/**
+ * The model without its dead units: a unit whose first-layer weights are all
+ * (near) zero outputs the constant max(0, b1), which moves into b2. Scores
+ * are unchanged; main.php just has fewer units to add up.
+ */
+function pruneDead(model) {
+    const H = model.hidden, buckets = model.W1.length / H, keep = [];
+    let b2 = model.b2;
+    for (let j = 0; j < H; j++) {
+        let max = 0;
+        for (let o = j; o < model.W1.length; o += H) max = Math.max(max, Math.abs(model.W1[o]));
+        if (max > 1e-6) keep.push(j); else b2 += model.W2[j] * Math.max(0, model.b1[j]);
+    }
+    if (keep.length === H || !keep.length) return model;
+    const K = keep.length, W1 = new Float32Array(buckets * K);
+    for (let i = 0; i < buckets; i++) keep.forEach((j, t) => { W1[i * K + t] = model.W1[i * H + j]; });
+    return { hidden: K, W1, b1: keep.map(j => model.b1[j]), W2: keep.map(j => model.W2[j]), b2 };
+}
+
 /** int8 values as hex, two's complement */
 const toHex = q => Array.from(q, x => ((x + 256) % 256).toString(16).padStart(2, '0')).join('');
 const fromHex = hex => { const w = new Int8Array(hex.length / 2); for (let i = 0; i < w.length; i++) w[i] = parseInt(hex.substr(i * 2, 2), 16); return w; };
@@ -444,5 +463,5 @@ function scorerUnits(model, floor) {
 
 module.exports = {
     CACHE_DIR, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    pack, train, trainMlp, trainParallel, mergeEnsemble, quantize, scorer, scorerUnits,
+    pack, train, trainMlp, trainParallel, mergeEnsemble, pruneDead, quantize, scorer, scorerUnits,
 };

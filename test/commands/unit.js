@@ -76,6 +76,17 @@ function jsTests() {
         }
     });
 
+    test('pruning dead units keeps every score, a dead unit with a positive bias included', () => {
+        const H = 8, live = j => j !== 2 && j !== 5;
+        const model = { hidden: H, W1: Float32Array.from({ length: 2048 * H }, (_, i) => live(i % H) ? Math.sin(i * 12.9898) * 0.2 : 0),
+            b1: Array.from({ length: H }, (_, j) => j === 5 ? 0.4 : Math.cos(j) * 0.3), W2: Array.from({ length: H }, (_, j) => Math.sin(j * 3.1) * 1.2), b2: -0.4 };
+        const pruned = ml.pruneDead(model);
+        assert(pruned.hidden === 6 && pruned.W1.length === 2048 * 6, 'size');
+        const a = ml.scorer(ml.quantize(model)), b = ml.scorer(ml.quantize(pruned));
+        for (let t = 0; t < 20; t++) { const bits = ml.decodeBits(hexOf(t)); assert(Math.abs(a(bits) - b(bits)) < 1e-6, `sample ${t}: ${a(bits)} vs ${b(bits)}`); }
+        assert(ml.pruneDead(pruned) === pruned, 'nothing left to prune');
+    });
+
     test("trainer's scorerUnits equals main.php's mlScoreUnits() (per-unit max)", () => {
         const model = fakeModel();
         const ctx = loadScoring({ weights: {}, model });

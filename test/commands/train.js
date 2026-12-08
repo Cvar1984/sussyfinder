@@ -210,7 +210,7 @@ async function train() {
     log(`training ${sets.length * K} models in parallel`);
     const trained = await ml.trainParallel(packed, sets.flatMap(set => Array(K).fill(set)),
         sets.flatMap(() => Array.from({ length: K }, (_, k) => Object.assign({ seed: opts.seed + k }, base))));
-    const models = sets.map((_, i) => ml.quantize(ml.mergeEnsemble(trained.slice(i * K, i * K + K))));
+    const models = sets.map((_, i) => ml.quantize(ml.pruneDead(ml.mergeEnsemble(trained.slice(i * K, i * K + K)))));
     const unitFloor = constant(ctx, 'ML_UNIT_FLOOR');
     models.slice(0, opts.folds).forEach((model, f) => {
         const score = ml.scorerUnits(model, unitFloor);
