@@ -9,7 +9,7 @@ SussyFinder finds webshells and other malicious PHP on a web server. It is one P
 * **It deletes files.** A file whose MD5 is on the blacklist is deleted as soon as it is found. Set `_BLACKLIST_` to `false` for a read-only scan.
 * **It has no login.** Anyone who can open the page can scan the server. Give it an unguessable name, protect it with HTTP auth, or remove it after use.
 * **A flag is a lead, not proof.** Legitimate code can look suspicious, and a determined attacker can write a shell that scores low. Read a flagged file before acting on it.
-* **The test samples are live shells.** Keep a checkout of this repository out of any web root.
+* **The test samples are live shells and vulnerable code.** Keep a checkout of this repository out of any web root.
 
 ![Results](screenshots/results.png)
 

@@ -52,7 +52,7 @@ test/
 │   ├── extract.php     feature rows for every file in some directories
 │   └── selfcheck.php   detector snippets, listing fixture, model files
 ├── corpora/            sample submodules (not in a normal clone; see setup)
-│   ├── positive/       webshell collections: label "shell"
+│   ├── positive/       threats (webshells, admin tools, vulnerable code): label "shell"
 │   ├── noise/          frameworks and CMSs across many releases: label "benign"
 │   └── .rows/          cached feature rows (git-ignored)
 └── PHTest/             Docker builds of legacy PHP versions (submodule)
@@ -63,7 +63,7 @@ test/
 - **One copy of the scanner.** Every test uses the real `main.php`. The PHP jobs include it with `define('SUSSY_LIB', true)`, which stops it before it serves anything. The JS tests run its client-side scoring block, between the `// --- Client-side threat scoring` markers, in a Node `vm`.
 - **The PHP self-check** (`lib/selfcheck.js` with `php/selfcheck.php`) runs under `unit` on the local php and under `matrix` on every container, so every PHP version is held to the same expectations.
 - **The benchmark** (`lib/benchmark.js`) is the same code for `bench` and `matrix`. Only the target differs: the local php, or containers that mount the repository read-only, so a blacklist hit can't delete samples.
-- **Samples are labelled by folder.** `positive/` is a shell and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders under it that aren't samples of its label, never checked out), `release = false` (not added to `whitelist.txt` by `test/run whitelist`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
+- **Samples are labelled by folder.** `positive/` is a threat and `noise/` is legitimate code. Extra keys in `.gitmodules` add `family` (corpora held out together in cross-validation), `subdir`, `exclude` (folders or files under it that aren't samples of its label, never checked out), `kind` (what a positive corpus holds: `shell`, the default, `tool` or `vulnerable`; `train` reports each), `release = false` (not added to `whitelist.txt` by `test/run whitelist`) and `benchmark = true` (the quick set that `bench`, `matrix` and `ui` use).
 - **Feature rows are cached** per corpus commit in `corpora/.rows/`. They are re-extracted only when `main.php`'s extractor or `php/extract.php` changes.
 - **Training** splits the work: Node (`lib/ml.js`) builds the samples, folds and feature rows; Python (`lib/gbdt.py`) trains the trees with LightGBM, rounds their leaves as `ml-model.json` stores them and scores with the rounded trees; Node then sets the bias at which `ML_THRESHOLD` flags `--fp` of the held-out benign files. Every run checks that `main.php`'s `mlLogit()` gives the same scores.
 

@@ -5,8 +5,9 @@
 // Only release files the scanner comes near flagging are added (flagged, or
 // a threat score of at least --min-score); every other release file isn't
 // flagged anyway, and the list stays small enough to download per scan.
-// Never added: an MD5 that also occurs in a webshell corpus or in
-// blacklist.txt, so a shell kit bundling a release file stays flagged.
+// Never added: an MD5 that also occurs in a threat corpus (webshells, admin
+// tools, vulnerable code) or in blacklist.txt, so a shell kit bundling a
+// release file stays flagged.
 // Existing entries are kept.
 const fs = require('fs');
 const path = require('path');
@@ -47,8 +48,8 @@ module.exports = {
 Scores every file of the checked-out benign corpora (the releases under
 test/corpora/noise/) with the shipped rules and model, and adds the MD5s of
 the ones that are flagged or score at least --min-score to whitelist.txt.
-An MD5 found in a webshell corpus or blacklist.txt is never added; entries
-already in the list are kept.
+An MD5 found in a threat corpus (test/corpora/positive/) or blacklist.txt is
+never added; entries already in the list are kept.
 
 Rerun with --write after retraining the model or changing the rules, since
 which release files come near the anomaly bar depends on both.`,

@@ -31,7 +31,7 @@ const os = require('os');
 const path = require('path');
 const { MODEL } = require('../lib/paths');
 const { readRows } = require('../lib/php');
-const { loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
+const { KINDS, loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
 const { phpConstant, loadScoring, constant } = require('../lib/scanner');
 const { rates, pct, groupBy } = require('../lib/util');
 const { tempDir } = require('../lib/cleanup');
@@ -45,6 +45,7 @@ const log = msg => process.stderr.write(`[${((Date.now() - t0) / 1000).toFixed(0
 const FP_BARS = [0.01, 0.002, 0.0005];
 const SIZE_BANDS = [[0, 100], [100, 200], [200, 400], [400, Infinity]];
 const PER_LOGIT = [0, 1, 2, 3, 4, 6, 8];
+const KIND_NAMES = { shell: 'webshells', tool: 'admin tools', vulnerable: 'vulnerable code' };
 const logit = p => Math.log(p / (1 - p));
 const mean = list => list.reduce((a, x) => a + x, 0) / list.length;
 const p1 = x => (100 * x).toFixed(1);
@@ -236,9 +237,10 @@ function topOfRelease(mal, injected, ben, ctx, perLogit) {
 
 /**
  * The numbers every model experiment is compared on, from held-out logits
- * (cvLogit): detection at fixed false-positive rates of shells on their own,
- * injected into a legitimate file (ML alone) and one of a kind (a cluster of
- * one), with the objective, the mean of the first two; false positives at the
+ * (cvLogit): detection at fixed false-positive rates of threats on their own,
+ * webshells injected into a legitimate file (ML alone), threats one of a
+ * kind (a cluster of one) and each kind of threat, with the objective, the
+ * mean of the first two; false positives at the
  * shipped bar, by size and by family; injected shells the threat score flags;
  * and how often a shell tops a release's files, for each ML_LOGIT_POINTS.
  */
@@ -253,6 +255,8 @@ function metrics(samples, injected, ctx) {
     const perLogit = [...new Set(PER_LOGIT.concat(constant(ctx, 'ML_LOGIT_POINTS')))].sort((a, b) => a - b);
     const m = {
         standalone: caughtAt(mal),
+        kinds: KINDS.map(kind => ({ kind, list: mal.filter(d => d.kind === kind) })).filter(k => k.list.length)
+            .map(k => ({ kind: k.kind, n: k.list.length, caught: caughtAt(k.list) })),
         injected: caughtAt(injected),
         novel: caughtAt(mal.filter(d => clusters.get(d.group).length === 1)),
         caught: rate(mal, d => d.cvLogit >= T),
@@ -275,13 +279,14 @@ function printScorecard(title, m, ctx, extra) {
     const worst = m.families.filter(f => f.n >= 300 && f.name !== 'wordpress').slice(0, 6);
     console.log(`\n${title}`);
     console.log(`  objective: mean of the next two lines         ${p1(m.objective)}%`);
-    console.log(`  shells caught at 1 / 0.2 / 0.05% FP          ${bars(m.standalone)}`);
-    console.log(`  injected shells (ML alone), same bars        ${bars(m.injected)}`);
-    console.log(`  one-of-a-kind shells, same bars              ${bars(m.novel)}`);
+    console.log(`  threats caught at 1 / 0.2 / 0.05% FP         ${bars(m.standalone)}`);
+    console.log(`  injected webshells (ML alone), same bars     ${bars(m.injected)}`);
+    console.log(`  one-of-a-kind threats, same bars             ${bars(m.novel)}`);
+    m.kinds.forEach(k => console.log(`  ${(KIND_NAMES[k.kind] + ' (' + k.n + '), same bars').padEnd(44)} ${bars(k.caught)}`));
     console.log(`  false positives at ml >= ${T}                  ${p1(m.fp)}%   by feature bits <100 / 100-199 / 200-399 / 400+: ${bars(m.fpBySize)}`);
     console.log(`  families at ml >= ${T}                         ${(wp ? [wp] : []).concat(worst).map(f => `${f.name} ${p1(f.fp)}%`).join('   ')}`);
-    console.log(`  injected shells caught (rules + ML points)   ${p1(m.flagged)}%`);
-    console.log(`  shell is the top file of a release           dropped in ${p1(top.dropped)}%   injected ${p1(top.injected)}%`);
+    console.log(`  injected webshells caught (rules + ML points) ${p1(m.flagged)}%`);
+    console.log(`  threat is the top file of a release          dropped in ${p1(top.dropped)}%   injected ${p1(top.injected)}%`);
     console.log(`    by ML_LOGIT_POINTS, dropped / injected     ${m.top.map(t => `${t.perLogit}${t.perLogit === K ? '*' : ''}: ${p1(t.dropped)} / ${p1(t.injected)}`).join('   ')}`);
     (extra || []).forEach(line => console.log(line));
 }
@@ -293,9 +298,10 @@ function printSpread(runs, ctx) {
     console.log(`\nSeed spread over ${runs.length} runs (mean, lowest .. highest); a difference inside it is noise:`);
     [
         ['objective', m => m.objective],
-        ['shells caught at 0.2% FP', m => m.standalone[1]],
+        ['threats caught at 0.2% FP', m => m.standalone[1]],
         ['injected (ML alone) at 0.2% FP', m => m.injected[1]],
         ['one-of-a-kind at 0.2% FP', m => m.novel[1]],
+        ...runs[0].kinds.map(k => [`${KIND_NAMES[k.kind]} at 0.2% FP`, m => m.kinds.find(x => x.kind === k.kind).caught[1]]),
         [`false positives at ml >= ${T}`, m => m.fp],
         ['injected caught (rules + ML points)', m => m.flagged],
         ['top file of a release, dropped', m => top(m).dropped],
@@ -315,7 +321,8 @@ async function train() {
     const ctx = loadScoring();
     const { samples, files, dropped } = ml.buildSamples(corpora, ctx);
     const mal = samples.filter(d => d.label), ben = samples.filter(d => !d.label);
-    log(`${files} files -> ${mal.length} unique shells, ${ben.length} unique benign (dropped: ${dropped.htaccess} .htaccess, ` +
+    log(`${files} files -> ${mal.length} unique threats (${KINDS.map(k => `${mal.filter(d => d.kind === k).length} ${KIND_NAMES[k]}`).join(', ')}), ` +
+        `${ben.length} unique benign (dropped: ${dropped.htaccess} .htaccess, ` +
         `${dropped.notCode} non-code and ${dropped.notShells} listed non-shell files in shell collections, ` +
         `${dropped.conflicts} shell-collection files also found in benign projects)`);
     ml.assignGroups(samples, buckets, opts.similar);
@@ -353,7 +360,7 @@ async function train() {
     printReport(devMal, devBen, clusters, lockbox, bias, ctx);
     printInjected(devInjected, ctx);
     if (args.dump) {
-        const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, ruleScore: d.ruleScore, ml: d.cvScore, logit: d.cvLogit }, extra));
+        const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, kind: d.kind, ruleScore: d.ruleScore, ml: d.cvScore, logit: d.cvLogit }, extra));
         const injectedLine = (x, extra) => line(x.shell, Object.assign({ id: x.shell.id + ' -> ' + x.host.id, host: x.host.corpus, injected: true, ruleScore: x.ruleScore, ml: x.cvScore, logit: x.cvLogit }, extra));
         const out = dev.map(d => line(d)).concat(devInjected.map(x => injectedLine(x)),
             args.lockbox ? lockbox.map(d => line(d, { lockbox: true })).concat(boxInjected.map(x => injectedLine(x, { lockbox: true }))) : []);
@@ -365,11 +372,11 @@ async function train() {
     const T = logit(constant(ctx, 'ML_THRESHOLD'));
     const own = list => p1(list.filter(d => d.ownLogit >= T).length / list.length);
     printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, [
-        `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          shells ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
+        `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          threats ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
         `   false positives ${own(pool.filter(d => !d.label))}% (held out ${p1(cv.fp)}%)`,
     ]);
     if (args.lockbox) {
-        printScorecard(`Lockbox (${lockbox.filter(d => d.label).length} shells, ${lockbox.filter(d => !d.label).length} benign files; ` +
+        printScorecard(`Lockbox (${lockbox.filter(d => d.label).length} threats, ${lockbox.filter(d => !d.label).length} benign files; ` +
             'scored by a model trained on everything else):', metrics(lockbox, boxInjected, ctx), ctx);
     }
     for (const dir of args.check || []) await checkDir(dir, finalModel, ctx);

@@ -7,7 +7,7 @@
 //    the scoring block's threshold handling, and the corpus list.
 const { execAsync } = require('../lib/php');
 const { ROOT, MODEL } = require('../lib/paths');
-const { isRunnable, loadCorpora } = require('../lib/corpora');
+const { KINDS, isRunnable, loadCorpora, sparsePatterns } = require('../lib/corpora');
 const { loadScoring, constant, phpConstant } = require('../lib/scanner');
 const { sha1, groupBy } = require('../lib/util');
 const { tempDir } = require('../lib/cleanup');
@@ -182,8 +182,16 @@ function jsTests() {
         const corpora = loadCorpora();
         assert(corpora.some(c => c.label === 'shell') && corpora.some(c => c.label === 'benign'), 'both labels');
         assert(corpora.every(c => c.commit), 'every sample pinned');
+        assert(corpora.every(c => c.label === 'shell' ? KINDS.includes(c.kind) : c.kind === null), 'a kind for each threat corpus, none for benign ones');
+        assert(KINDS.every(k => corpora.some(c => c.kind === k)), 'a corpus of every kind');
         const bench = corpora.filter(c => c.benchmark);
         assert(bench.some(c => c.label === 'shell') && bench.some(c => c.label === 'benign'), 'benchmark set has both labels');
+    });
+
+    test('sparse checkout: an exclude drops a file or a whole folder', () => {
+        const p = sparsePatterns({ subdir: 'v/', exclude: ['help', 'a b/x.php'] });
+        assert(p.includes('!/v/help/**') && p.includes('!/v/a b/x.php') && p.includes('!/v/a b/x.php/**'), p.join(' '));
+        assert(p.includes('/v/**/*.[pP][hH]*'), 'scanned names under the subdir');
     });
 
     test('re-flagging at a new Z-threshold equals a full rescore', () => {

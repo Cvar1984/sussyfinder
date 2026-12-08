@@ -47,11 +47,12 @@ module.exports = {
 Initialises the sample submodules the other commands read, each at its pinned
 commit only (depth 1, file contents fetched only for what is checked out), and
 checks out only the files the scanner reads: under the corpus's subdir, minus
-its exclude folders. Without options it fetches the benchmark set (enough for
+its exclude folders and files. Without options it fetches the benchmark set (enough for
 unit, bench, ui and matrix); --all fetches every sample corpus, which train
 uses (many GB), and --python the LightGBM it trains with. Run it again after
 changing a corpus's exclude: corpora already there get the new checkout. The
-samples are real, working webshells: keep the checkout out of any web root.`,
+samples are real, working webshells and vulnerable code: keep the checkout out
+of any web root.`,
     options: {
         all: { type: 'boolean', help: 'every sample corpus, for train (many GB)' },
         corpus: { type: 'string', arg: 'name', help: 'just this corpus (e.g. after changing its exclude)' },
