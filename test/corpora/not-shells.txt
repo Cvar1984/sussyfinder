@@ -45,3 +45,5 @@ b612b42f0f9613826a7f9071234a8c90  4shen-webshell/health901/webshell-master/confi
 ce407ff5715c837d02b1aba7975bf512  4shen-webshell/health901/webshell-master/modules/php/script.php  # empty PHP block
 2c40d15aad6fd890cef1f40b3d74573c  4shen-webshell/health901/webshell-master/html/ajax.php  # a shell kit's view: echoes data its controller set, no execution of its own
 5ed4519f85790416246ed870e4827f27  josexv1-wso-webshell/adminer.php  # Adminer, a database admin tool (an admin utility)
+a5216efd03ca6948e691fd4ed1c01112  slopshell/sloppy_client.php  # slopShell's operator client: drives planted shells from the attacker's machine, never planted itself
+9df79b77a3fe1a7654acc7cd5e1ca8b2  slopshell/chatsession.php  # slopShell's operator-side session store (database calls), never planted

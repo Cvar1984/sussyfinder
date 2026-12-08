@@ -1117,7 +1117,7 @@
 	path = test/corpora/positive/slopshell
 	url = https://github.com/oldkingcone/slopShell.git
 	family = slopshell
-	exclude = lib/vendor
+	exclude = lib, templates
 [submodule "test/corpora/positive/gel4y-decode"]
 	path = test/corpora/positive/gel4y-decode
 	url = https://github.com/AabyssZG/Gel4y-Mini-Shell-Backdoor-Decode.git
@@ -1134,6 +1134,7 @@
 	path = test/corpora/positive/daws
 	url = https://github.com/dotcppfile/DAws.git
 	family = daws
+	exclude = phpseclib - DAws
 [submodule "test/corpora/positive/sagsooz-bypass"]
 	path = test/corpora/positive/sagsooz-bypass
 	url = https://github.com/sagsooz/Webshell-bypass.git
