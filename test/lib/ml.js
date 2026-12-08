@@ -3,7 +3,7 @@
 // building (labels, de-duplication), shell clustering, stable folds and caps,
 // hidden-layer (and, for comparison, logistic-regression) training on packed
 // features in worker threads, int8 quantization and the scorer that mirrors
-// main.php's mlScore().
+// main.php's mlLogit().
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -157,13 +157,26 @@ function assignGroups(samples, buckets, similar) {
 }
 
 /**
+ * The lockbox: about a tenth of the shell clusters and benign families, picked
+ * by a hash of the group name, that cross-validation never trains or tunes on.
+ * Scoring it (test/run train --lockbox) is the final check of a finished
+ * recipe; the shipped model trains on it like on everything else. The salt
+ * was picked once for a spread of families and stays: a new one would put
+ * groups that tuning has seen into the lockbox.
+ */
+const LOCKBOX = -1, LOCKBOX_SALT = 'lockbox-1:', LOCKBOX_SHARE = 0.1;
+const inLockbox = group => parseInt(sha1(LOCKBOX_SALT + group).slice(0, 8), 16) / 0x100000000 < LOCKBOX_SHARE;
+
+/**
  * Cross-validation folds: whole groups, greedily balanced by size, largest
  * first, ties broken by a hash of the group name. The same groups always land
- * in the same folds, whatever order the corpora are listed in.
+ * in the same folds, whatever order the corpora are listed in. Lockbox groups
+ * get fold LOCKBOX.
  */
 function assignFolds(samples, folds) {
+    samples.forEach(d => { if (inLockbox(d.group)) d.fold = LOCKBOX; });
     for (const label of [1, 0]) {
-        const groups = [...groupBy(samples.filter(d => d.label === label), d => d.group)]
+        const groups = [...groupBy(samples.filter(d => d.label === label && !inLockbox(d.group)), d => d.group)]
             .map(([key, members]) => ({ members, tie: sha1(key) }))
             .sort((a, b) => b.members.length - a.members.length || (a.tie < b.tie ? -1 : 1));
         const sizes = new Array(folds).fill(0);
@@ -430,8 +443,10 @@ function quantize(model) {
     return { scale: +scale.toPrecision(6), bias: +model.b.toPrecision(6), weights: toHex(Array.from(model.w, x => Math.round(x / scale))) };
 }
 
-/** main.php's mlScore() arithmetic on decoded bits (test/run unit checks they agree) */
-function scorer(model) {
+const sigmoid = z => 1 / (1 + Math.exp(-z));
+
+/** main.php's mlLogit() arithmetic on decoded bits (test/run unit checks they agree) */
+function logits(model) {
     const w = fromHex(model.weights);
     if (model.hidden) {
         const H = model.hidden, acc = new Int32Array(H);
@@ -440,28 +455,35 @@ function scorer(model) {
             for (let k = 0; k < bits.length; k++) { const o = bits[k] * H; for (let j = 0; j < H; j++) acc[j] += w[o + j]; }
             let z = model.b2;
             for (let j = 0; j < H; j++) { const h = model.b1[j] + acc[j] * model.scales[j]; if (h > 0) z += model.w2[j] * h; }
-            return 1 / (1 + Math.exp(-z));
+            return z;
         };
     }
-    return bits => { let s = 0; for (let k = 0; k < bits.length; k++) s += w[bits[k]]; return 1 / (1 + Math.exp(-(model.bias + s * model.scale))); };
+    return bits => { let s = 0; for (let k = 0; k < bits.length; k++) s += w[bits[k]]; return model.bias + s * model.scale; };
+}
+
+/** The 0..1 score on decoded bits */
+function scorer(model) {
+    const lg = logits(model);
+    return bits => sigmoid(lg(bits));
 }
 
 /**
- * main.php's mlScoreUnits(): the whole-file score raised by any top-level
+ * main.php's mlLogitUnits(): the whole-file logit raised by any top-level
  * function/class (d.unitBits) that independently clears `floor`. Takes a sample
  * with `bits` and optional `unitBits`, so a shell injected into a big file is
- * scored on its own function, not diluted away. `floor` is ML_UNIT_FLOOR.
+ * scored on its own function, not diluted away. `floor` is ML_UNIT_FLOOR, a
+ * 0..1 score.
  */
-function scorerUnits(model, floor) {
-    const sc = scorer(model);
+function unitLogits(model, floor) {
+    const lg = logits(model), min = Math.log(floor / (1 - floor));
     return d => {
-        let ml = sc(d.bits);
-        if (d.unitBits) for (const u of d.unitBits) { const s = sc(u); if (s >= floor && s > ml) ml = s; }
-        return ml;
+        let z = lg(d.bits);
+        if (d.unitBits) for (const u of d.unitBits) { const s = lg(u); if (s >= min && s > z) z = s; }
+        return z;
     };
 }
 
 module.exports = {
-    CACHE_DIR, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    pack, train, trainMlp, trainParallel, mergeEnsemble, pruneDead, quantize, scorer, scorerUnits,
+    CACHE_DIR, LOCKBOX, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
+    pack, train, trainMlp, trainParallel, mergeEnsemble, pruneDead, quantize, sigmoid, logits, scorer, unitLogits,
 };

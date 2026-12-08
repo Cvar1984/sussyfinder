@@ -110,10 +110,10 @@ $$
 
 ### ML score
 
-`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a small neural network over the set bits: one hidden layer of ReLU units $h_j$, whose first-layer weights $w_{ij}$ are stored as int8 with one scale $s_j$ per unit, and a sigmoid output:
+`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a small neural network over the set bits: one hidden layer of ReLU units $h_j$, whose first-layer weights $w_{ij}$ are stored as int8 with one scale $s_j$ per unit, and a logit $\ell$ that a sigmoid turns into the score $P$:
 
 $$
-h_j = \max\left(0,\ b_j + s_j \sum_{i \in \mathrm{bits}} w_{ij}\right), \qquad P = \sigma\left(b_0 + \sum_j v_j h_j\right), \qquad \sigma(x) = \frac{1}{1 + e^{-x}}
+h_j = \max\left(0,\ b_j + s_j \sum_{i \in \mathrm{bits}} w_{ij}\right), \qquad \ell = b_0 + \sum_j v_j h_j, \qquad P = \sigma(\ell) = \frac{1}{1 + e^{-\ell}}
 $$
 
 A hidden layer lets features count together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express.
@@ -126,13 +126,14 @@ $$
 P = \max\left(P_{\mathrm{file}},\ \max_u \left\lbrace P_u : P_u \ge \tau \right\rbrace\right)
 $$
 
-$P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$), and on:
+$P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$). From there they follow the logit, $\lambda$ (`ML_LOGIT_POINTS`) per unit: near 1, $P$ hardly moves, while $\ell$ still tells a sure file from a surer one.
 
 $$
 \mathrm{points}(P) = \left\lbrace \begin{array}{ll}
 0 & P \le p_0 \\
 A \displaystyle\frac{P - p_0}{p_1 - p_0} & p_0 < P < p_1 \\
-A + (C - A) \displaystyle\frac{P - p_1}{p_2 - p_1} & P \ge p_1
+A + (C - A) \displaystyle\frac{P - p_1}{p_2 - p_1} & p_1 \le P < p_2 \\
+C + \lambda \left(\ell - \ln \displaystyle\frac{p_2}{1 - p_2}\right) & P \ge p_2
 \end{array} \right.
 $$
 

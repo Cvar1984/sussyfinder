@@ -2797,9 +2797,9 @@ if (isset($_POST['ajax_action'])) {
             const ML_THRESHOLD = 0.8;
             // The ML score adds threat points: none at or below ML_FLOOR, rising
             // linearly to ANOMALY_SCORE (the anomaly / HIGH RISK bar) at
-            // ML_THRESHOLD, then to CRITICAL_SCORE at ML_CRITICAL and on at the
-            // same slope. Lower adds false positives, higher loses catches
-            // (test/run train reports the sweep on held-out scores)
+            // ML_THRESHOLD, then to CRITICAL_SCORE at ML_CRITICAL and on along
+            // the logit (ML_LOGIT_POINTS). Lower adds false positives, higher
+            // loses catches (test/run train reports the sweep on held-out scores)
             const ML_FLOOR = 0.4;
             // ML score at which the model alone makes a file critical. The rule
             // score grows with file size (one weight per matched needle), so a
@@ -2808,13 +2808,22 @@ if (isset($_POST['ajax_action'])) {
             // into critical only: nothing below ML_THRESHOLD changes. Lower adds
             // a few shells for many more benign files in critical.
             const ML_CRITICAL = 0.95;
+            const ML_CRITICAL_LOGIT = Math.log(ML_CRITICAL / (1 - ML_CRITICAL));
+            // Past ML_CRITICAL, threat points per unit of the model's logit
+            // (log-odds). Most shells and the biggest benign files all score
+            // 0.99 and up, where probabilities barely differ (and past a logit of
+            // about 37 round to exactly 1), so points on the probability would
+            // leave their order to the rule score, which grows with file size.
+            // The logit keeps telling them apart. Changes the order of critical
+            // files only (test/run train sweeps it).
+            const ML_LOGIT_POINTS = 2;
             // Above CRITICAL_SCORE the rule score counts only logarithmically
             // (rulePoints()), so a big framework file, which collects a weight
             // for every needle it matches, can't outrank a shell the model is sure
             // of. Below it nothing changes, so the same files are flagged and
             // critical. Smaller spreads more of the critical order to the model.
             const RULE_SPREAD = 1;
-            // Per-unit scoring (mlScoreUnits): a single top-level function or
+            // Per-unit scoring (mlLogitUnits): a single top-level function or
             // class counts as a shell on its own only if it independently clears
             // this bar — the same bar a whole file must clear to be flagged. A
             // shell injected into a big legitimate file is diluted in the
@@ -2825,8 +2834,8 @@ if (isset($_POST['ajax_action'])) {
             // ML_THRESHOLD, not ML_FLOOR, on purpose: the partial-points band is
             // where benign functions crowd in.
             const ML_UNIT_FLOOR = ML_THRESHOLD;
+            const ML_UNIT_FLOOR_LOGIT = Math.log(ML_UNIT_FLOOR / (1 - ML_UNIT_FLOOR));
 
-            // floor: ML_FLOOR unless given (test/run train sweeps it)
             // The rule score's part of the threat score: unchanged up to
             // CRITICAL_SCORE, logarithmic above it (RULE_SPREAD)
             function rulePoints(score) {
@@ -2834,13 +2843,22 @@ if (isset($_POST['ajax_action'])) {
                 return CRITICAL_SCORE + RULE_SPREAD * Math.log(1 + (score - CRITICAL_SCORE) / RULE_SPREAD);
             }
 
-            function mlPoints(ml, floor) {
+            /**
+             * The ML score's part of the threat score.
+             * @param {number|null} z        ML logit (mlLogitUnits()), null for none
+             * @param {number}      floor    ML_FLOOR unless given (test/run train sweeps it)
+             * @param {number}      perLogit ML_LOGIT_POINTS unless given (swept too)
+             * @return {number}
+             */
+            function mlPoints(z, floor, perLogit) {
                 if (floor === undefined) floor = ML_FLOOR;
+                if (perLogit === undefined) perLogit = ML_LOGIT_POINTS;
+                const ml = mlProbability(z);
                 if (ml === null || ml <= floor) return 0;
-                const pts = ml < ML_THRESHOLD
-                    ? ANOMALY_SCORE * (ml - floor) / (ML_THRESHOLD - floor)
-                    : ANOMALY_SCORE + (CRITICAL_SCORE - ANOMALY_SCORE) *
-                        (Math.min(ml, 1) - ML_THRESHOLD) / (ML_CRITICAL - ML_THRESHOLD);
+                let pts;
+                if (ml < ML_THRESHOLD) pts = ANOMALY_SCORE * (ml - floor) / (ML_THRESHOLD - floor);
+                else if (z < ML_CRITICAL_LOGIT) pts = ANOMALY_SCORE + (CRITICAL_SCORE - ANOMALY_SCORE) * (ml - ML_THRESHOLD) / (ML_CRITICAL - ML_THRESHOLD);
+                else pts = CRITICAL_SCORE + perLogit * (z - ML_CRITICAL_LOGIT);
                 return Math.round(pts * 100) / 100;
             }
             const _mlWeightCache = new Map();
@@ -2852,12 +2870,15 @@ if (isset($_POST['ajax_action'])) {
             });
 
             /**
-             * ML webshell score (0..1, higher = more shell-like).
+             * ML webshell logit: the model's log-odds that a file is a shell
+             * (mlProbability() turns it into a 0..1 score). The scoring keeps the
+             * logit, because near 1 a probability loses the difference between
+             * sure and very sure (see ML_LOGIT_POINTS).
              * @param {string} hex   ml_features bitmap from the server
              * @param {Object} model defaults to ML_MODEL
              * @return {number|null} null when there is nothing to score
              */
-            function mlScore(hex, model) {
+            function mlLogit(hex, model) {
                 model = model || (typeof ML_MODEL !== 'undefined' ? ML_MODEL : null);
                 if (!hex || !model || !model.weights) return null;
                 const H = model.hidden;
@@ -2888,12 +2909,17 @@ if (isset($_POST['ajax_action'])) {
                     const h = model.b1[j] + acc[j] * model.scales[j];
                     if (h > 0) z += model.w2[j] * h;
                 }
-                return 1 / (1 + Math.exp(-z));
+                return z;
+            }
+
+            /** The 0..1 ML score for a logit; null stays null */
+            function mlProbability(z) {
+                return z === null || z === undefined ? null : 1 / (1 + Math.exp(-z));
             }
 
             /**
-             * ML score for a file: the whole-file score, raised to a top-level
-             * function/class's own score when that unit independently clears
+             * ML logit for a file: the whole-file one, raised to a top-level
+             * function/class's own when that unit independently clears
              * ML_UNIT_FLOOR (ml_units from the server). A shell injected into a
              * big legitimate file dilutes the whole-file vector until the model
              * can't see it; its own function, scored alone, still clears the
@@ -2903,27 +2929,29 @@ if (isset($_POST['ajax_action'])) {
              * @param {Object} d row with ml_features and optional ml_units
              * @return {number|null}
              */
-            function mlScoreUnits(d) {
-                let ml = mlScore(d.ml_features);
-                if (ml !== null && d.ml_units) {
+            function mlLogitUnits(d) {
+                let z = mlLogit(d.ml_features);
+                if (z !== null && d.ml_units) {
                     for (let i = 0; i < d.ml_units.length; i++) {
-                        const u = mlScore(d.ml_units[i]);
-                        if (u !== null && u >= ML_UNIT_FLOOR && u > ml) ml = u;
+                        const u = mlLogit(d.ml_units[i]);
+                        if (u !== null && u >= ML_UNIT_FLOOR_LOGIT && u > z) z = u;
                     }
                 }
-                return ml;
+                return z;
             }
 
             /**
-             * A feature row as the scoring takes it: its ML score worked out once
-             * (null for .htaccess files, which the model wasn't trained on) and
-             * the hex bitmaps left out. They are most of a row's size and nothing
-             * needs them once scored, so a big site's results fit in the browser.
+             * A feature row as the scoring takes it: its ML logit and score
+             * worked out once (null for .htaccess files, which the model wasn't
+             * trained on) and the hex bitmaps left out. They are most of a row's
+             * size and nothing needs them once scored, so a big site's results
+             * fit in the browser.
              * @param {Object} d row from the server, with ml_features / ml_units
-             * @return {Object} a copy with mlScore and without the bitmaps
+             * @return {Object} a copy with mlLogit and mlScore, without the bitmaps
              */
             function withMlScore(d) {
-                const r = { ...d, mlScore: d.is_htaccess ? null : mlScoreUnits(d) };
+                const z = d.is_htaccess ? null : mlLogitUnits(d);
+                const r = { ...d, mlLogit: z, mlScore: mlProbability(z) };
                 delete r.ml_features;
                 delete r.ml_units;
                 return r;
@@ -3031,6 +3059,7 @@ if (isset($_POST['ajax_action'])) {
                             residual: 0,
                             rareOwner: false,
                             isAnomaly: false,
+                            mlLogit: null,
                             mlScore: null,
                             mlPoints: 0,
                             mlOnly: false,
@@ -3044,7 +3073,7 @@ if (isset($_POST['ajax_action'])) {
 
                     // ML points are added after the rule multipliers, never multiplied
                     const ml = d.mlScore;
-                    const mlPts = mlPoints(ml);
+                    const mlPts = mlPoints(d.mlLogit);
                     const ruleScore = calculateThreatScore(d, weights);
                     const rulePts = rulePoints(ruleScore);
                     let threatScore = Math.round((rulePts + mlPts) * 100) / 100;
@@ -3794,7 +3823,11 @@ if (isset($_POST['ajax_action'])) {
                 else if (currentSort === 'tokens') filtered.sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0));
                 else if (currentSort === 'zSusp') filtered.sort((a, b) => Math.abs(b.zScores.susp) - Math.abs(a.zScores.susp));
                 else if (currentSort === 'residual') filtered.sort((a, b) => (b.residual || 0) - (a.residual || 0));
-                else if (currentSort === 'ml') filtered.sort((a, b) => (b.mlScore || 0) - (a.mlScore || 0));
+                // By logit: the 0..1 score ties at the top (see ML_LOGIT_POINTS)
+                else if (currentSort === 'ml') {
+                    const logitOf = d => typeof d.mlLogit === 'number' ? d.mlLogit : -1e9;
+                    filtered.sort((a, b) => logitOf(b) - logitOf(a));
+                }
 
                 _tableRows = filtered;
                 _tableDrawn = 0;

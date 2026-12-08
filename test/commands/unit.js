@@ -3,7 +3,7 @@
 //    small snippets, the names its directory listing returns, and which
 //    ml-model.json files it accepts.
 //  - In JS: labels, feature decoding, the trainer's pieces (folds, caps,
-//    training, quantization) and their agreement with main.php's mlScore(),
+//    training, quantization) and their agreement with main.php's mlLogit(),
 //    the scoring block's threshold handling, and the corpus list.
 const { execAsync } = require('../lib/php');
 const { ROOT, MODEL } = require('../lib/paths');
@@ -42,17 +42,19 @@ function jsTests() {
     };
     const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13) % 16).toString(16); return h; };
 
-    test("quantized model: trainer's scorer equals main.php's mlScore()", () => {
+    test("quantized model: trainer's logits and scores equal main.php's mlLogit()", () => {
         const ctx = loadScoring({ weights: {} });
-        const model = fakeModel(), score = ml.scorer(model);
+        const model = fakeModel(), lg = ml.logits(model), score = ml.scorer(model);
         const seen = new Set();
         for (let t = 0; t < 50; t++) {
-            const hex = hexOf(t), a = score(ml.decodeBits(hex)), b = ctx.mlScore(hex, model);
+            const hex = hexOf(t), bits = ml.decodeBits(hex), a = lg(bits), b = ctx.mlLogit(hex, model);
             assert(Math.abs(a - b) < 1e-12, `sample ${t}: ${a} vs ${b}`);
-            seen.add(a.toFixed(3));
+            assert(Math.abs(score(bits) - ctx.mlProbability(b)) < 1e-12, `sample ${t}: score`);
+            seen.add(a.toFixed(2));
         }
         assert(seen.size > 10, 'the fake model should give varied scores');
-        assert(ctx.mlScore(hexOf(1).slice(0, 256), model) === null, 'a bitmap of another size is not scored');
+        assert(ctx.mlLogit(hexOf(1).slice(0, 256), model) === null, 'a bitmap of another size is not scored');
+        assert(ctx.mlProbability(null) === null && ctx.mlProbability(60) === 1, 'null stays null; a big logit is 1');
     });
 
     test('ml-model.json in the file format main.php reads, and the scores it gives', () => {
@@ -60,8 +62,8 @@ function jsTests() {
         assert(Object.keys(file).join() === 'features,buckets,hidden,scales,b1,w2,b2,weights', 'key order');
         assert(file.buckets === phpConstant('ML_BUCKETS') && file.features === phpConstant('ML_FEATURE_VERSION'), 'feature version / buckets');
         assert(file.weights.length === 2 * file.buckets * file.hidden, 'weights length');
-        const ctx = loadScoring({ weights: {} }), score = ml.scorer(file);
-        for (let t = 0; t < 20; t++) assert(Math.abs(score(ml.decodeBits(hexOf(t))) - ctx.mlScore(hexOf(t), file)) < 1e-12, 'sample ' + t);
+        const ctx = loadScoring({ weights: {} }), lg = ml.logits(file);
+        for (let t = 0; t < 20; t++) assert(Math.abs(lg(ml.decodeBits(hexOf(t))) - ctx.mlLogit(hexOf(t), file)) < 1e-12, 'sample ' + t);
     });
 
     test('an ensemble is one model whose logit is the mean of its members\'', () => {
@@ -87,19 +89,18 @@ function jsTests() {
         assert(ml.pruneDead(pruned) === pruned, 'nothing left to prune');
     });
 
-    test("trainer's scorerUnits equals main.php's mlScoreUnits() (per-unit max)", () => {
+    test("trainer's unitLogits equals main.php's mlLogitUnits() (per-unit max)", () => {
         const model = fakeModel();
         const ctx = loadScoring({ weights: {}, model });
         const floor = constant(ctx, 'ML_UNIT_FLOOR');
-        const mlScoreUnits = constant(ctx, 'mlScoreUnits');
-        const score = ml.scorerUnits(model, floor);
+        const score = ml.unitLogits(model, floor);
         let raised = 0;
         for (let t = 0; t < 30; t++) {
             const whole = hexOf(t);
             const units = t % 4 === 0 ? [] : [hexOf(t + 100), hexOf(t + 200), hexOf(t + 300)];
             const d = { ml_features: whole, ml_units: units.length ? units : null };
             const a = score({ bits: ml.decodeBits(whole), unitBits: units.map(ml.decodeBits) });
-            const b = mlScoreUnits(d);
+            const b = ctx.mlLogitUnits(d);
             assert(Math.abs(a - b) < 1e-12, `sample ${t}: ${a} vs ${b}`);
             if (a > score({ bits: ml.decodeBits(whole) })) raised++;
         }
@@ -120,7 +121,19 @@ function jsTests() {
         const sorted = x => JSON.stringify(Object.entries(foldsOf(x)).sort());
         assert(sorted(a) === sorted(b), 'listing order changed the folds');
         for (const [, members] of groupBy(a, d => d.group)) assert(new Set(members.map(d => d.fold)).size === 1, 'a group was split');
-        assert(new Set(a.map(d => d.fold)).size === 5, 'not every fold used');
+        assert(new Set(a.filter(d => d.fold !== ml.LOCKBOX).map(d => d.fold)).size === 5, 'not every fold used');
+    });
+
+    test('the lockbox: whole groups, about a tenth of them, the same in any order and with more groups around', () => {
+        const many = n => Array.from({ length: n }, (_, i) => ({ label: i % 2, md5: sha1('l' + i), group: (i % 2 ? 'shell:' : 'family:') + sha1('g' + (i >> 2)), bits: Uint16Array.of(i % 7) }));
+        const a = many(4000), b = many(4000).reverse(), more = many(6000);
+        ml.assignFolds(a, 5); ml.assignFolds(b, 5); ml.assignFolds(more, 5);
+        const boxed = x => new Set(x.filter(d => d.fold === ml.LOCKBOX).map(d => d.group));
+        const groups = new Set(a.map(d => d.group)).size, share = boxed(a).size / groups;
+        assert(share > 0.06 && share < 0.14, 'share ' + share);
+        assert([...boxed(a)].sort().join() === [...boxed(b)].sort().join(), 'order changed the lockbox');
+        for (const [, members] of groupBy(a, d => d.group)) assert(new Set(members.map(d => d.fold === ml.LOCKBOX)).size === 1, 'a group was split');
+        assert([...boxed(a)].every(g => boxed(more).has(g)), 'adding groups moved one out of the lockbox');
     });
 
     test('benign cap picks the same files whatever the order', () => {
@@ -191,9 +204,10 @@ function jsTests() {
             ml_features: hex, ml_units: [hex.split('').reverse().join('')], is_htaccess: false, is_unreadable: false, is_blacklisted: false, duplicate_of: false, md5: 'x' };
         const r = ctx.withMlScore(raw);
         assert(!('ml_features' in r) && !('ml_units' in r) && raw.ml_features === hex, 'bitmaps dropped from the copy only');
-        assert(r.mlScore === ctx.mlScoreUnits(raw) && r.mlScore !== null, 'mlScore ' + r.mlScore);
-        assert(ctx.withMlScore(Object.assign({}, raw, { is_htaccess: true })).mlScore === null, '.htaccess has no ML score');
-        assert(ctx.analyzeData([r], 3.5)[0].mlPoints === ctx.mlPoints(r.mlScore), 'ML points from mlScore');
+        assert(r.mlLogit === ctx.mlLogitUnits(raw) && r.mlLogit !== null && r.mlScore === ctx.mlProbability(r.mlLogit), 'mlLogit ' + r.mlLogit);
+        const h = ctx.withMlScore(Object.assign({}, raw, { is_htaccess: true }));
+        assert(h.mlScore === null && h.mlLogit === null, '.htaccess has no ML score');
+        assert(ctx.analyzeData([r], 3.5)[0].mlPoints === ctx.mlPoints(r.mlLogit), 'ML points from mlLogit');
     });
 
     test('markDuplicates: the newest copy is the original (then the first path), whatever the order', () => {
@@ -214,15 +228,27 @@ function jsTests() {
 
     test('scoring block constants', () => {
         const ctx = loadScoring({ weights: {} });
-        ['Z_THRESHOLD', 'ANOMALY_SCORE', 'CRITICAL_SCORE', 'ML_THRESHOLD', 'ML_FLOOR', 'ML_CRITICAL'].forEach(n => assert(typeof constant(ctx, n) === 'number', n));
+        ['Z_THRESHOLD', 'ANOMALY_SCORE', 'CRITICAL_SCORE', 'ML_THRESHOLD', 'ML_FLOOR', 'ML_CRITICAL', 'ML_LOGIT_POINTS'].forEach(n => assert(typeof constant(ctx, n) === 'number', n));
     });
+    const logit = p => Math.log(p / (1 - p));
     test('ML points: 0 at the floor, the anomaly bar at ML_THRESHOLD, critical at ML_CRITICAL, rising', () => {
         const ctx = loadScoring({ weights: {} });
         const c = n => constant(ctx, n);
-        assert(ctx.mlPoints(c('ML_FLOOR')) === 0 && ctx.mlPoints(null) === 0, 'floor');
-        assert(ctx.mlPoints(c('ML_THRESHOLD')) === c('ANOMALY_SCORE'), 'threshold');
-        assert(ctx.mlPoints(c('ML_CRITICAL')) === c('CRITICAL_SCORE'), 'critical');
-        for (let m = 0; m < 1; m += 0.01) assert(ctx.mlPoints(m + 0.01) >= ctx.mlPoints(m), 'monotonic at ' + m.toFixed(2));
+        assert(ctx.mlPoints(logit(c('ML_FLOOR'))) === 0 && ctx.mlPoints(null) === 0, 'floor');
+        assert(ctx.mlPoints(logit(c('ML_THRESHOLD'))) === c('ANOMALY_SCORE'), 'threshold');
+        assert(ctx.mlPoints(logit(c('ML_CRITICAL'))) === c('CRITICAL_SCORE'), 'critical');
+        for (let m = 0.005; m < 0.99; m += 0.01) assert(ctx.mlPoints(logit(m + 0.01)) >= ctx.mlPoints(logit(m)), 'monotonic at ' + m.toFixed(3));
+    });
+    test('ML points past ML_CRITICAL follow the logit, where the 0..1 score has stopped moving', () => {
+        const ctx = loadScoring({ weights: {} });
+        const k = constant(ctx, 'ML_LOGIT_POINTS'), zc = logit(constant(ctx, 'ML_CRITICAL'));
+        assert(k > 0, 'ML_LOGIT_POINTS must be positive');
+        for (const z of [zc + 0.5, 10, 20, 40, 80]) assert(Math.abs(ctx.mlPoints(z + 1) - ctx.mlPoints(z) - k) < 0.011, `slope at logit ${z}`);
+        // continuous at the switch, and still ordering logits whose 0..1 scores are both exactly 1
+        assert(Math.abs(ctx.mlPoints(zc - 1e-9) - ctx.mlPoints(zc + 1e-9)) < 0.011, 'jump at ML_CRITICAL');
+        assert(ctx.mlProbability(40) === ctx.mlProbability(50) && ctx.mlPoints(50) > ctx.mlPoints(40), 'ties at a score of 1');
+        // a sweep's other slope, and the floor argument still applies
+        assert(ctx.mlPoints(20, undefined, 0) === constant(ctx, 'CRITICAL_SCORE') && ctx.mlPoints(logit(0.45), 0.5) === 0, 'arguments');
     });
     test('rule points: unchanged up to the critical bar, logarithmic above it', () => {
         const ctx = loadScoring({ weights: {} });
@@ -230,7 +256,7 @@ function jsTests() {
         [0, 3.6, A, 12, C].forEach(x => assert(ctx.rulePoints(x) === x, 'changed below the bar at ' + x));
         for (let x = 0; x < 2000; x += 7) assert(ctx.rulePoints(x + 7) > ctx.rulePoints(x), 'not rising at ' + x);
         // a big framework file (rules only) no longer outranks a shell the model is sure of
-        assert(ctx.rulePoints(466) < ctx.rulePoints(40) + ctx.mlPoints(0.99), `framework ${ctx.rulePoints(466)} vs shell ${ctx.rulePoints(40) + ctx.mlPoints(0.99)}`);
+        assert(ctx.rulePoints(466) < ctx.rulePoints(40) + ctx.mlPoints(logit(0.99)), `framework ${ctx.rulePoints(466)} vs shell ${ctx.rulePoints(40) + ctx.mlPoints(logit(0.99))}`);
     });
     return tests;
 }

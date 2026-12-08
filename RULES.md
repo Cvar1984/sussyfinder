@@ -23,7 +23,7 @@ The maintainer's standing rules and the decisions behind the current code. Read 
 - **Deletion:** `mhr_unlink` deletes only files whose current MD5 MHR confirms in the same request; never trust the browser's list.
 - **Page output:** file names are attacker-controlled. Escape with `escapeHtml()`; pass data through `data-` attributes, never inline `onclick` strings.
 - **Downloads** go through `httpRequest()` and `fetchText()`: verified TLS (the blacklist deletes files), cached until **Refresh lists**, network failures never cached. The cache folder is trusted only when `cacheDirIsOwn()` says the PHP user owns it and nobody else can write to it.
-- **Scan flow** (`pumpScan()`): results are applied in batch order; rows keep `mlScore` and drop the ML bitmaps on arrival; `duplicate_of` and the site statistics are computed once every file is in; replies for any scan but the current one are dropped. A busy reply is retried whole later; no answer is retried once, then bisected.
+- **Scan flow** (`pumpScan()`): results are applied in batch order; rows keep `mlLogit` and `mlScore` and drop the ML bitmaps on arrival; `duplicate_of` and the site statistics are computed once every file is in; replies for any scan but the current one are dropped. A busy reply is retried whole later; no answer is retried once, then bisected.
 - **Listing** (`listFiles()`) keeps no state between pages: the cursor is only compared with names, never opened. Symlinked folders are never followed.
 - **Search:** a new field goes in `SEARCH_TEXT`, `SEARCH_EXACT`, `SEARCH_NUMBERS` or `SEARCH_FLAGS` and in the `#searchHelp` table. Code that sets a search writes a query (`is:blacklisted`, `path:"..."`).
 
@@ -42,6 +42,8 @@ Compare `test/run bench` before and after a change. `test/run matrix` must match
 
 **Corpora:** `test/run setup` checks out each corpus at its pin, holding only the files the scanner reads (`sparsePatterns()` in `test/lib/corpora.js`). A file in a shell collection that isn't a shell goes in `test/corpora/not-shells.txt` by MD5; a whole tree under the wrong label goes in the corpus's `exclude`. Call a file a non-shell only after reading it and finding a library, config, `phpinfo()` page, stub or asset, never because a scan found nothing: obfuscated shells are exactly what the detector is for. When unsure, keep it a shell.
 
+**Training:** judge a model change on `test/run train`'s held-out scorecard (the objective and its guardrails), and only by a margin wider than the seed spread (`--repeat`). The lockbox (`LOCKBOX_SALT` in `test/lib/ml.js`) stays out of that scorecard: score it with `--lockbox` once a recipe is finished, never to pick between recipes, and never change the salt.
+
 ## Decisions
 
 Each was measured when made. Re-measure before revisiting one, and add new ones with the reason, not the numbers.
@@ -55,7 +57,7 @@ Each was measured when made. Re-measure before revisiting one, and add new ones 
 - `assert` is critical only with a string or request argument (`@assert_exec`).
 - No AST parser: it needs PHP 7+ or full sources in the browser, and fails on malformed malware.
 - Short open tags and PHP 8 tokens are normalised so detection doesn't depend on the host.
-- ML is part of the threat score (`mlPoints()`) and keeps climbing past the critical bar, because the rule score grows with file size.
+- ML is part of the threat score (`mlPoints()`) and keeps climbing past the critical bar, because the rule score grows with file size. Past `ML_CRITICAL` it climbs along the logit (`ML_LOGIT_POINTS`): the 0..1 score saturates where shells and big benign files crowd, which left their order to the rule score.
 - Above the critical bar the rule score counts logarithmically (`rulePoints()`, `RULE_SPREAD`), so the order of critical files follows the model instead of file size. It changes no flag; sizing the rules by token count was not used, because it would hide shells injected into big files.
 - Per-unit ML scoring counts a unit only when it clears `ML_UNIT_FLOOR` alone; ungated, odd benign functions flood the results. Retraining on units and shredding the whole body into windows were worse.
 - The model has one hidden layer (`test/run train --hidden`): logistic regression underfit even its own training files. It ships as an ensemble (`--ensemble`): a single network's quality swung with its random seed, three averaged were better and steadier, five added nothing. About one unit in five dies in training (off for every file, weights decayed to zero); `pruneDead()` drops them from the file without changing a score. Redrawing a unit that fired on nothing in an epoch kept them alive but raised false positives, WordPress most, and ranked shells lower. Wider layers, more buckets and extra features (string values naming a function, request data reaching a sink, token trigrams) gained nothing within seed noise. Thirty-odd WordPress plugins and themes as extra benign corpora didn't either, and made results swing more between seeds.

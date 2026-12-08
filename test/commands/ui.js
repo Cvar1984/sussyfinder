@@ -281,7 +281,7 @@ async function testSearch() {
         window._realRows = analyzedData;
         const T0 = 1.7e9, T1 = T0 + 30 * 86400;
         const row = (path, mtime, ctime, extra) => Object.assign({ path, mtime, ctime, md5: path, size: 100, entropy: 4, total_tokens: 10, suspCount: 0,
-            matched_tokens: [], threatScore: 0, ruleScore: 0, mlScore: null, mlPoints: 0, isAnomaly: false, mlOnly: false, duplicate_of: false,
+            matched_tokens: [], threatScore: 0, ruleScore: 0, mlLogit: null, mlScore: null, mlPoints: 0, isAnomaly: false, mlOnly: false, duplicate_of: false,
             is_blacklisted: false, is_htaccess: false, is_unreadable: false, rareOwner: false, owner: 1, date: '', zScores: { susp: 0, ctime: 0, mtime: 0, entropy: 0, size: 0, tokens: 0 } }, extra);
         const rows = [];
         for (let i = 0; i < 700; i++) rows.push(row('/site/core/f' + i + '.php', T0, T0));
