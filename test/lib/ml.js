@@ -130,10 +130,12 @@ function buildSamples(corpora, ctx, { keepHex = 500 } = {}) {
 
 const popcnt = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24; };
 /**
- * Group near-identical shells (feature-set Jaccard >= `similar`), so a variant
- * of a training shell can't count as a held-out catch; benign samples are
- * grouped by family. Sets d.group; a cluster is named by its smallest MD5,
- * which doesn't depend on listing order.
+ * Group near-identical threats (feature-set Jaccard >= `similar`), so a
+ * variant of a training shell can't count as a held-out catch. An admin tool
+ * or vulnerable app is grouped whole with its family as well: its pages share
+ * their boilerplate, and the question is whether an app the model never saw
+ * is caught. Benign samples are grouped by family. Sets d.group; a group is
+ * named by its smallest MD5, which doesn't depend on listing order.
  */
 function assignGroups(samples, buckets, similar) {
     const mal = samples.filter(d => d.label);
@@ -152,6 +154,12 @@ function assignGroups(samples, buckets, similar) {
             if (inter / (mal[a].bits.length + mal[b].bits.length - inter) >= similar) parent[find(a)] = find(b);
         }
     }
+    const project = new Map();
+    mal.forEach((d, i) => {
+        if (!d.kind || d.kind === 'shell') return;
+        if (project.has(d.family)) parent[find(i)] = find(project.get(d.family));
+        else project.set(d.family, i);
+    });
     const name = new Map();
     mal.forEach((d, i) => { const r = find(i); if (!name.has(r) || d.md5 < name.get(r)) name.set(r, d.md5); });
     mal.forEach((d, i) => { d.group = 'shell:' + name.get(find(i)); });

@@ -150,6 +150,24 @@ function jsTests() {
     };
     const foldsOf = s => Object.fromEntries(s.map(d => [d.md5, d.fold]));
 
+    test('groups: near-identical threats together, a tool or vulnerable app whole, webshells not by corpus', () => {
+        const s = [
+            { label: 1, kind: 'shell', family: 'kit', md5: 'a1', bits: Uint16Array.of(1, 2, 3, 4) },
+            { label: 1, kind: 'shell', family: 'kit', md5: 'a2', bits: Uint16Array.of(1, 2, 3, 4, 5) },
+            { label: 1, kind: 'shell', family: 'kit', md5: 'a3', bits: Uint16Array.of(40, 41, 42) },
+            { label: 1, kind: 'vulnerable', family: 'lab', md5: 'v1', bits: Uint16Array.of(60, 61) },
+            { label: 1, kind: 'vulnerable', family: 'lab', md5: 'v2', bits: Uint16Array.of(70, 71) },
+            { label: 1, kind: 'tool', family: 'fm', md5: 't1', bits: Uint16Array.of(80, 81) },
+            { label: 0, family: 'cms', md5: 'b1', bits: Uint16Array.of(1, 2, 3, 4) },
+        ];
+        const groupsOf = list => { ml.assignGroups(list, 128, 0.7); return Object.fromEntries(list.map(d => [d.md5, d.group])); };
+        const g = groupsOf(s.map(d => Object.assign({}, d))), r = groupsOf(s.map(d => Object.assign({}, d)).reverse());
+        for (const k of Object.keys(g)) assert(g[k] === r[k], 'listing order changed the group of ' + k);
+        assert(g.a1 === g.a2 && g.a1 !== g.a3, 'near-identical shells together, the rest of their corpus apart');
+        assert(g.v1 === g.v2 && g.v1 !== g.t1 && g.v1 !== g.a1, 'a vulnerable app whole, apart from the rest');
+        assert(g.b1 === 'family:cms', 'benign by family');
+    });
+
     test('folds keep groups whole and ignore listing order', () => {
         const a = fakeSamples(), b = fakeSamples().reverse();
         ml.assignFolds(a, 5); ml.assignFolds(b, 5);

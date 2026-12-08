@@ -7,15 +7,16 @@
 //
 // What keeps the numbers honest:
 // - Files are de-duplicated by MD5; a file that also ships in a benign
-//   project isn't counted as a shell.
-// - Near-identical shells (feature-set Jaccard >= --similar) are one cluster
+//   project isn't counted as a threat.
+// - Near-identical threats (feature-set Jaccard >= --similar) are one group
 //   and share a fold, so a variant of a training shell can't count as a
-//   held-out detection.
+//   held-out detection. An admin tool or vulnerable app is one group whole,
+//   so its pages are scored by a model that never saw the app.
 // - Benign corpora of the same family (e.g. every WordPress release) share a
 //   fold, so false positives are always measured on projects the model never saw.
 // - Folds and the benign cap are chosen by hashes, not a random stream, so
 //   adding or reordering corpora only moves the samples that changed.
-// - A lockbox of clusters and families (ml.assignFolds()) stays out of
+// - A lockbox of threat groups and benign families (ml.assignFolds()) stays out of
 //   cross-validation, so tuning can't fit it; --lockbox scores a finished
 //   recipe on it.
 // - The scores are the shipped arithmetic: the trees' leaves are rounded as
@@ -127,12 +128,12 @@ function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     const anomalyScore = constant(ctx, 'ANOMALY_SCORE'), criticalScore = constant(ctx, 'CRITICAL_SCORE');
     const line = (label, hit) => {
         const r = rates(mal, ben, hit), hitClusters = new Set(mal.filter(hit).map(d => d.group)).size;
-        console.log(`${label.padEnd(26)} shells ${String(r.tp).padStart(5)}/${r.nMal} (${pct(r.tp, r.nMal).padStart(6)})  ` +
-            `clusters ${String(hitClusters).padStart(4)}/${clusters}   false positives ${String(r.fp).padStart(5)}/${r.nBen} (${pct(r.fp, r.nBen)})`);
+        console.log(`${label.padEnd(26)} threats ${String(r.tp).padStart(5)}/${r.nMal} (${pct(r.tp, r.nMal).padStart(6)})  ` +
+            `groups ${String(hitClusters).padStart(4)}/${clusters}   false positives ${String(r.fp).padStart(5)}/${r.nBen} (${pct(r.fp, r.nBen)})`);
     };
-    console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique shells in ${clusters} clusters, ` +
+    console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique threats in ${clusters} groups, ` +
         `${ben.length} unique benign files in ${new Set(ben.map(d => d.family)).size} families (whole families held out; ` +
-        `the lockbox's ${lockbox.filter(d => d.label).length} shells and ${lockbox.filter(d => !d.label).length} benign files left out)`);
+        `the lockbox's ${lockbox.filter(d => d.label).length} threats and ${lockbox.filter(d => !d.label).length} benign files left out)`);
     console.log(`${buckets} buckets, ${opts.trees} trees of up to ${opts.leaves} leaves, learning rate ${opts.lr}, benign cap ${opts.cap}/corpus, ` +
         `bias ${bias.toFixed(3)} (ml >= ${threshold} flags ${p1(opts.fp)}% of held-out benign files), ${((Date.now() - t0) / 1000).toFixed(0)}s\n`);
     line('rules only (anomaly)', d => d.ruleAnomaly);
@@ -151,13 +152,13 @@ function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     [['rules + ML', true, true], ['rules only', true, false], ['ML only', false, true], ['neither', false, false]].forEach(([label, rules, model]) => {
         const inQ = d => (d.ruleScore >= anomalyScore) === rules && (d.cvScore >= threshold) === model;
         const r = rates(mal, ben, inQ);
-        console.log(`  ${label.padEnd(12)} shells ${String(r.tp).padStart(5)} (${pct(r.tp, r.nMal).padStart(6)})   benign ${String(r.fp).padStart(6)} (${pct(r.fp, r.nBen).padStart(6)})`);
+        console.log(`  ${label.padEnd(12)} threats ${String(r.tp).padStart(5)} (${pct(r.tp, r.nMal).padStart(6)})   benign ${String(r.fp).padStart(6)} (${pct(r.fp, r.nBen).padStart(6)})`);
     });
     const php = mal.filter(d => !d.foreign);
     console.log(`\nPHP files only (ASP/JSP/CGI in PHP-named files left out):`);
     [['rules only', d => d.ruleAnomaly], [`rules or ml >= ${threshold}`, d => d.ruleAnomaly || d.cvScore >= threshold]].forEach(([label, hit]) => {
         const tp = php.filter(hit).length;
-        console.log(`  ${label.padEnd(24)} shells ${tp}/${php.length} (${pct(tp, php.length)})`);
+        console.log(`  ${label.padEnd(24)} threats ${tp}/${php.length} (${pct(tp, php.length)})`);
     });
     if (args['by-family']) {
         console.log(`\nFalse positives per benign family (held out):  rules   ml>=${threshold}`);
@@ -330,8 +331,8 @@ async function train() {
     const lockbox = samples.filter(d => d.fold === ml.LOCKBOX), dev = samples.filter(d => d.fold !== ml.LOCKBOX);
     const devMal = dev.filter(d => d.label), devBen = dev.filter(d => !d.label);
     const clusters = new Set(devMal.map(d => d.group)).size;
-    log(`${new Set(mal.map(d => d.group)).size} shell clusters (Jaccard >= ${opts.similar}), ${new Set(ben.map(d => d.family)).size} benign families; ` +
-        `the lockbox holds ${new Set(lockbox.filter(d => d.label).map(d => d.group)).size} clusters and the families ` +
+    log(`${new Set(mal.map(d => d.group)).size} threat groups (Jaccard >= ${opts.similar}, a tool or vulnerable app whole), ${new Set(ben.map(d => d.family)).size} benign families; ` +
+        `the lockbox holds ${new Set(lockbox.filter(d => d.label).map(d => d.group)).size} threat groups and the families ` +
         `${[...new Set(lockbox.filter(d => !d.label).map(d => d.family))].sort().join(', ')}`);
     const injected = await ml.injectSamples(samples, ml.featureKey());
     ruleScoreInjected(injected, ctx);
@@ -408,7 +409,7 @@ one model per cross-validation fold plus the final one with LightGBM
 (test/run setup --python installs it), sets their bias so that ML_THRESHOLD
 flags --fp of the held-out benign files, and prints held-out detection and
 false-positive rates: overall, at several ML thresholds, combined with the
-rules, and per benign family. A lockbox of shell clusters and benign
+rules, and per benign family. A lockbox of threat groups and benign
 families stays out of cross-validation; score it (--lockbox) only to check a
 finished recipe, never to tune one.
 
@@ -428,7 +429,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         seed: { type: 'string', default: '1', help: 'random seed (row and bucket sampling)' },
         repeat: { type: 'string', default: '1', help: 'cross-validate this many times with other seeds and report the spread' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
-        similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
+        similar: { type: 'string', default: '0.8', help: 'Jaccard at which threats are one group' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
         list: { type: 'boolean', help: 'held-out misses and false positives' },
         check: { type: 'string', multiple: true, arg: 'dir', help: 'how many files in a trusted dir get flagged (repeatable)' },
