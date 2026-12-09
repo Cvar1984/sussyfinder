@@ -91,18 +91,25 @@ function weigh(pool) {
 /**
  * One model per set ({ name, train, score, key }: items to train on, items to
  * score), seeded `seed`: keeps each scored item's row logits (the file's,
- * then its units') as d[key + 'Rows'] and resolves to the models in
- * ml-model.json's form, bias 0 until calibrate(). The first set's model is
- * checked against the trainer's own scores and main.php's mlLogit().
+ * then its units') as d[key + 'Rows'], and with --checkpoints those under
+ * only the first n trees as d[key + 'First'] (a Map from n), and resolves to
+ * the models in ml-model.json's form, bias 0 until calibrate(). The first
+ * set's model is checked against the trainer's own scores and main.php's
+ * mlLogit().
  */
 async function trainSets(rows, sets, seed, ctx) {
-    const params = { buckets, trees: opts.trees, leaves: opts.leaves, lr: opts.lr, min_leaf: opts.minLeaf, colsample: opts.colsample, subsample: opts.subsample, l2: opts.l2 };
+    const params = { buckets, trees: opts.trees, leaves: opts.leaves, lr: opts.lr, min_leaf: opts.minLeaf, colsample: opts.colsample, subsample: opts.subsample, l2: opts.l2,
+        checkpoints: opts.checkpoints };
     const results = await ml.trainTrees(rows, sets.map(s => ({ name: s.name, seed, train: trainRows(s.train), score: scoreRows(s.score) })), params, { log });
     // In the key order main.php's mlModelJson() reads
     const models = results.map(r => Object.assign({ features: featureVersion, buckets, trees: 0, bias: 0 }, r.model));
     results.forEach((r, i) => {
         let j = 0;
-        for (const d of sets[i].score) { d[sets[i].key + 'Rows'] = r.logits.subarray(j, j + d.r1 - d.r0); j += d.r1 - d.r0; }
+        for (const d of sets[i].score) {
+            d[sets[i].key + 'Rows'] = r.logits.subarray(j, j + d.r1 - d.r0);
+            if (r.first.size) d[sets[i].key + 'First'] = new Map([...r.first].map(([n, l]) => [n, l.subarray(j, j + d.r1 - d.r0)]));
+            j += d.r1 - d.r0;
+        }
     });
     const lg = ml.logits(models[0]);
     for (const d of sets[0].score.slice(0, 2000)) {
@@ -126,6 +133,23 @@ function calibrate(models, sets, benign, ctx) {
     models.forEach(m => { m.bias = bias; });
     sets.forEach(s => s.score.forEach(d => { d[s.key] = ml.unitMax(d[s.key + 'Rows'], floor, bias); }));
     return bias;
+}
+
+/**
+ * --checkpoints: the cross-validation's metrics with only the first n trees
+ * of each fold model, for each n, each calibrated on its own; every item's
+ * held-out logit is left as the whole models gave it
+ */
+function atCheckpoints(foldSets, dev, devInjected, devBen, ctx) {
+    const items = foldSets.flatMap(s => s.score);
+    const kept = items.map(d => [d.cvLogitRows, d.cvLogit]);
+    const out = opts.checkpoints.map(n => {
+        items.forEach(d => { d.cvLogitRows = d.cvLogitFirst.get(n); });
+        calibrate([], foldSets, devBen, ctx);
+        return metrics(dev, devInjected, ctx);
+    });
+    items.forEach((d, i) => { [d.cvLogitRows, d.cvLogit] = kept[i]; });
+    return out;
 }
 
 /** Rule scores of the injected files as a scan would see them: where the host lives */
@@ -301,6 +325,23 @@ function printScorecard(title, m, ctx, extra) {
     (extra || []).forEach(line => console.log(line));
 }
 
+/**
+ * --checkpoints: the headline numbers by tree count, the whole models last;
+ * `runs` holds each seed's metrics in that order
+ */
+function printCheckpoints(runs, ctx) {
+    const K = constant(ctx, 'ML_LOGIT_POINTS');
+    const top = m => m.top.find(t => t.perLogit === K);
+    const at = (c, get, width) => (p1(mean(runs.map(r => get(r[c])))) + '%').padStart(width);
+    console.log(`\nWith only the first n trees of each model, ${runs.length > 1 ? `mean over ${runs.length} seeds` : 'one seed'}, at 0.2% FP:`);
+    console.log('  trees  objective  (lowest .. highest)  shells  injected  one-of-a-kind   top file of a release, dropped / injected');
+    opts.checkpoints.concat(opts.trees).forEach((n, c) => {
+        const obj = runs.map(r => r[c].objective);
+        console.log(`  ${String(n).padStart(5)}  ${at(c, m => m.objective, 9)}  ${`(${p1(Math.min(...obj))} .. ${p1(Math.max(...obj))})`.padEnd(19)}  ` +
+            `${at(c, m => m.standalone[1], 6)}  ${at(c, m => m.injected[1], 8)}  ${at(c, m => m.novel[1], 13)}   ${at(c, m => top(m).dropped, 0)} / ${at(c, m => top(m).injected, 0)}`);
+    });
+}
+
 /** --repeat: the scorecard's headline numbers over runs with other seeds */
 function printSpread(runs, ctx) {
     const T = constant(ctx, 'ML_THRESHOLD'), K = constant(ctx, 'ML_LOGIT_POINTS');
@@ -382,6 +423,7 @@ async function train() {
     }
 
     const cv = metrics(dev, devInjected, ctx);
+    const byTrees = opts.checkpoints.length ? [atCheckpoints(foldSets, dev, devInjected, devBen, ctx).concat([cv])] : [];
     const T = logit(constant(ctx, 'ML_THRESHOLD'));
     const own = list => p1(list.filter(d => d.ownLogit >= T).length / list.length);
     printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, finalModel ? [
@@ -400,9 +442,11 @@ async function train() {
             const b = calibrate(await trainSets(rows, foldSets, opts.seed + r, ctx), foldSets, devBen, ctx);
             log(`repeat ${r + 1}/${opts.repeat}: bias ${b.toFixed(3)}`);
             runs.push(metrics(dev, devInjected, ctx));
+            if (byTrees.length) byTrees.push(atCheckpoints(foldSets, dev, devInjected, devBen, ctx).concat([runs[r]]));
         }
         printSpread(runs, ctx);
     }
+    if (byTrees.length) printCheckpoints(byTrees, ctx);
     if (args.write) {
         // Key order matters: main.php checks the file against a fixed pattern
         fs.writeFileSync(MODEL, JSON.stringify(finalModel) + '\n');
@@ -451,6 +495,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         write: { type: 'boolean', help: 'train on everything and write ml-model.json' },
         augment: { type: 'string', default: '0', arg: 'n', help: 'also train on each shell injected into n legitimate files, together weighing as much as it' },
         dump: { type: 'string', arg: 'file', help: 'write every file\'s rule score and held-out ML score as JSON lines' },
+        checkpoints: { type: 'string', arg: 'n,...', help: 'also score the held-out files with only the first n trees of each model, for each n below --trees' },
     },
     examples: ['test/run train --by-family', 'test/run train --repeat 3', 'test/run train --lockbox', 'test/run train --write', 'test/run train --check /srv/www/myapp'],
     run(parsed) {
@@ -460,11 +505,15 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
             minLeaf: parseInt(args['min-leaf'], 10), colsample: parseFloat(args.colsample), subsample: parseFloat(args.subsample), l2: parseFloat(args.l2), fp: parseFloat(args.fp),
             seed: parseInt(args.seed, 10), repeat: parseInt(args.repeat, 10), cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
             benignWeight: args['benign-weight'], shellWeight: args['shell-weight'], augment: parseInt(args.augment, 10),
+            checkpoints: (args.checkpoints || '').split(',').filter(Boolean).map(n => Number(n)),
         };
         if (!(opts.leaves >= 2 && opts.leaves <= 128)) { console.log('--leaves must be 2..128: a node names its children in two hex digits'); return 1; }
         if (!(opts.fp > 0 && opts.fp < 1)) { console.log('--fp must be a share between 0 and 1, such as 0.01'); return 1; }
         if (![opts.benignWeight, opts.shellWeight].every(w => ['none', 'sqrt', 'inverse'].includes(w))) { console.log('--benign-weight and --shell-weight take none, sqrt or inverse'); return 1; }
         if (!(opts.cap >= 0 && opts.augment >= 0)) { console.log('--cap and --augment take a count, 0 or more'); return 1; }
+        if (!opts.checkpoints.every((n, i, a) => Number.isInteger(n) && n > (i ? a[i - 1] : 0) && n < opts.trees)) {
+            console.log('--checkpoints takes rising tree counts below --trees, such as 400,800 with --trees 1200'); return 1;
+        }
         buckets = phpConstant('ML_BUCKETS');
         featureVersion = phpConstant('ML_FEATURE_VERSION');
         t0 = Date.now();

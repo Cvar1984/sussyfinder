@@ -285,9 +285,11 @@ const writeArray = (file, a) => fs.writeFileSync(file, Buffer.from(a.buffer, a.b
 /**
  * One LightGBM model per set (test/lib/gbdt.py), on `threads` cores: a set
  * is { name, seed, train, score } with train and score row indices
- * (Uint32Array). Resolves to [{ model, logits }]: the model in
- * ml-model.json's form (leaves rounded as it stores them) and the logits of
- * the set's score rows under it. `log` gets the trainer's progress lines.
+ * (Uint32Array). Resolves to [{ model, logits, first }]: the model in
+ * ml-model.json's form (leaves rounded as it stores them), the logits of the
+ * set's score rows under it, and theirs under only its first n trees for each
+ * n in params.checkpoints (a Map from n). `log` gets the trainer's progress
+ * lines.
  */
 async function trainTrees(rows, sets, params, { threads = os.cpus().length, log = () => {} } = {}) {
     if (!rows.dir) {
@@ -310,11 +312,12 @@ async function trainTrees(rows, sets, params, { threads = os.cpus().length, log 
         p.on('error', e => reject(new Error(`${python()}: ${e.message} (test/run setup --python installs LightGBM)`)));
         p.on('close', code => code ? reject(new Error(`gbdt.py exited with ${code} (test/run setup --python installs LightGBM)`)) : resolve());
     });
-    return sets.map((s, i) => {
-        const model = JSON.parse(fs.readFileSync(path.join(job, `set-${i}.model.json`), 'utf8'));
-        const buf = fs.readFileSync(path.join(job, `set-${i}.score.f64`));
-        return { model, logits: new Float64Array(buf.buffer, buf.byteOffset, buf.byteLength / 8) };
-    });
+    const f64 = file => { const buf = fs.readFileSync(path.join(job, file)); return new Float64Array(buf.buffer, buf.byteOffset, buf.byteLength / 8); };
+    return sets.map((s, i) => ({
+        model: JSON.parse(fs.readFileSync(path.join(job, `set-${i}.model.json`), 'utf8')),
+        logits: f64(`set-${i}.score.f64`),
+        first: new Map((params.checkpoints || []).map(n => [n, f64(`set-${i}.score-${n}.f64`)])),
+    }));
 }
 
 const logit = p => Math.log(p / (1 - p));

@@ -8,7 +8,8 @@ per row, and per model the rows it trains on and the rows it scores. Each
 model is trained on its rows with their weights, scaled so that both classes
 weigh the same, its leaf values rounded to the int16 grid that ml-model.json
 stores, its rows scored with the rounded trees (so the scores are the
-shipped model's) and the model written in ml-model.json's form.
+shipped model's), and again with only the first n of them for each n in
+params.checkpoints, and the model written in ml-model.json's form.
 
 Nodes are numbered in preorder, so a child always comes after its parent;
 each holds a feature bit and the child for the bit unset and set, and a
@@ -114,6 +115,9 @@ def main(job_dir):
         model = export(booster, scale)
         logits = booster.predict(X[score], raw_score=True, num_threads=job['threads']) if len(score) else np.zeros(0)
         logits.astype(np.float64).tofile(os.path.join(job_dir, 'set-%d.score.f64' % i))
+        for n in p.get('checkpoints', []):
+            first = booster.predict(X[score], raw_score=True, num_iteration=n, num_threads=job['threads']) if len(score) else np.zeros(0)
+            first.astype(np.float64).tofile(os.path.join(job_dir, 'set-%d.score-%d.f64' % (i, n)))
         with open(os.path.join(job_dir, 'set-%d.model.json' % i), 'w') as f:
             json.dump(model, f)
         print('%s: %d rows (%d shells), %d trees, %d scored, %.0fs' % (s['name'], len(y), pos, model['trees'], len(score), time.time() - t0), flush=True)

@@ -86,7 +86,7 @@ function jsTests() {
         for (let t = 0; t < 20; t++) assert(lg(ml.decodeBits(hexOf(t))) === ctx.mlLogit(hexOf(t), file), 'sample ' + t);
     });
 
-    test('LightGBM round trip: learns what one bucket can\'t (XOR), and the written trees score as LightGBM did', async () => {
+    test('LightGBM round trip: learns what one bucket can\'t (XOR), the written trees score as LightGBM did, and its first trees as a shorter run', async () => {
         if (!ml.trainerAvailable()) skip('no Python with LightGBM (test/run setup --python)');
         // label 1 when exactly one of buckets 1 and 2 is set; the rest is noise
         const items = [];
@@ -100,7 +100,11 @@ function jsTests() {
         assert(weighed.weight.join() === '0.5,0.5,1', 'weights: each row its file\'s, 1 unless set');
         const all = Uint32Array.from({ length: rows.count }, (_, i) => i), train = Uint32Array.from(items.map(d => d.r0));
         const params = { buckets: 2048, trees: 30, leaves: 7, lr: 0.3, min_leaf: 5, colsample: 1, subsample: 1, l2: 1 };
-        const [r] = await ml.trainTrees(rows, [{ name: 'xor', seed: 1, train, score: all }], params);
+        const [r] = await ml.trainTrees(rows, [{ name: 'xor', seed: 1, train, score: all }], Object.assign({ checkpoints: [10] }, params));
+        const [short] = await ml.trainTrees(rows, [{ name: 'xor10', seed: 1, train, score: all }], Object.assign({}, params, { trees: 10 }));
+        // Up to the leaves' rounding, each model's scale apart
+        const tol = 10 * (r.model.scale + short.model.scale);
+        r.first.get(10).forEach((z, i) => assert(Math.abs(z - short.logits[i]) <= tol, `row ${i}: the first 10 trees give ${z}, 10 trees alone ${short.logits[i]}`));
         const model = Object.assign({ features: 2, buckets: 2048, trees: 0, bias: 0 }, r.model), lg = ml.logits(model);
         let k = 0;
         for (const d of items) {
