@@ -40,7 +40,7 @@ test/run all           # unit, bench and ui
 
 Compare `test/run bench` before and after a change. `test/run matrix` must match the local PHP except for known tokenizer differences on old versions. The benchmark zeroes timestamps, so the mtime, ctime-gap, owner and `uploads/` signals are not measured by it.
 
-**Corpora:** `test/run setup` checks out each corpus at its pin, holding only the files the scanner reads (`sparsePatterns()` in `test/lib/corpora.js`). A positive corpus names its `kind` in `.gitmodules` (webshells, admin tools, vulnerable code). A file in a threat corpus that isn't a threat goes in `test/corpora/not-shells.txt` by MD5; a whole tree or file under the wrong label goes in the corpus's `exclude`. Call a file a non-threat only after reading it and finding a library, config, `phpinfo()` page, stub or asset, or, in a vulnerable app, a form, page shell or fixed version around the bug; never because a scan found nothing: obfuscated shells are exactly what the detector is for. When unsure, keep it a threat.
+**Corpora:** `test/run setup` checks out each corpus at its pin, holding only the files the scanner reads (`sparsePatterns()` in `test/lib/corpora.js`). A file in a shell collection that isn't a shell goes in `test/corpora/not-shells.txt` by MD5; a whole tree under the wrong label goes in the corpus's `exclude`. Call a file a non-shell only after reading it and finding a library, config, `phpinfo()` page, stub or asset, never because a scan found nothing: obfuscated shells are exactly what the detector is for. When unsure, keep it a shell.
 
 **Training:** judge a model change on `test/run train`'s held-out scorecard (the objective and its guardrails), and only by a margin wider than the seed spread (`--repeat`). The lockbox (`LOCKBOX_SALT` in `test/lib/ml.js`) stays out of that scorecard: score it with `--lockbox` once a recipe is finished, never to pick between recipes, and never change the salt.
 
@@ -49,8 +49,6 @@ Compare `test/run bench` before and after a change. `test/run matrix` must match
 Each was measured when made. Re-measure before revisiting one, and add new ones with the reason, not the numbers.
 
 - **Missing a shell is worse than a false positive** (owner's call): thresholds favour recall.
-- **What counts as a threat** (owner's call): webshells and backdoors; admin tools that hand a visitor the server's files or database (a single-file file manager, Adminer), behind a password or not; and code with an SQL injection, arbitrary upload, file inclusion or code execution bug (jQuery File Upload's old handler, the vulnerable-by-design labs). Full applications built around such a tool (phpMyAdmin, phpPgAdmin, KodExplorer) stay benign; a tool or vulnerable library bundled in a benign corpus is excluded, not learnt as benign. They are never added to the blacklist, which deletes files.
-- Cross-validation holds an admin tool or vulnerable app out whole, not only its near-identical files: an app's pages share their boilerplate, so split up they vouched for each other and its catch rate read higher than for an app the model never saw.
 - Entropy is whole-file bytes and one-sided; longest-literal entropy was worse.
 - Z-scores use median and MAD, with a mean absolute deviation fallback; the ctime gap has a one-day floor.
 - `zSize`, `zSusp` and the residual are shown but don't flag: none caught a shell the others missed.

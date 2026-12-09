@@ -7,7 +7,7 @@
 //    the scoring block's threshold handling, and the corpus list.
 const { execAsync } = require('../lib/php');
 const { ROOT, MODEL } = require('../lib/paths');
-const { KINDS, isRunnable, loadCorpora, sparsePatterns } = require('../lib/corpora');
+const { isRunnable, loadCorpora } = require('../lib/corpora');
 const { loadScoring, constant, phpConstant } = require('../lib/scanner');
 const { sha1, groupBy } = require('../lib/util');
 const { tempDir } = require('../lib/cleanup');
@@ -150,24 +150,6 @@ function jsTests() {
     };
     const foldsOf = s => Object.fromEntries(s.map(d => [d.md5, d.fold]));
 
-    test('groups: near-identical threats together, a tool or vulnerable app whole, webshells not by corpus', () => {
-        const s = [
-            { label: 1, kind: 'shell', family: 'kit', md5: 'a1', bits: Uint16Array.of(1, 2, 3, 4) },
-            { label: 1, kind: 'shell', family: 'kit', md5: 'a2', bits: Uint16Array.of(1, 2, 3, 4, 5) },
-            { label: 1, kind: 'shell', family: 'kit', md5: 'a3', bits: Uint16Array.of(40, 41, 42) },
-            { label: 1, kind: 'vulnerable', family: 'lab', md5: 'v1', bits: Uint16Array.of(60, 61) },
-            { label: 1, kind: 'vulnerable', family: 'lab', md5: 'v2', bits: Uint16Array.of(70, 71) },
-            { label: 1, kind: 'tool', family: 'fm', md5: 't1', bits: Uint16Array.of(80, 81) },
-            { label: 0, family: 'cms', md5: 'b1', bits: Uint16Array.of(1, 2, 3, 4) },
-        ];
-        const groupsOf = list => { ml.assignGroups(list, 128, 0.7); return Object.fromEntries(list.map(d => [d.md5, d.group])); };
-        const g = groupsOf(s.map(d => Object.assign({}, d))), r = groupsOf(s.map(d => Object.assign({}, d)).reverse());
-        for (const k of Object.keys(g)) assert(g[k] === r[k], 'listing order changed the group of ' + k);
-        assert(g.a1 === g.a2 && g.a1 !== g.a3, 'near-identical shells together, the rest of their corpus apart');
-        assert(g.v1 === g.v2 && g.v1 !== g.t1 && g.v1 !== g.a1, 'a vulnerable app whole, apart from the rest');
-        assert(g.b1 === 'family:cms', 'benign by family');
-    });
-
     test('folds keep groups whole and ignore listing order', () => {
         const a = fakeSamples(), b = fakeSamples().reverse();
         ml.assignFolds(a, 5); ml.assignFolds(b, 5);
@@ -200,16 +182,8 @@ function jsTests() {
         const corpora = loadCorpora();
         assert(corpora.some(c => c.label === 'shell') && corpora.some(c => c.label === 'benign'), 'both labels');
         assert(corpora.every(c => c.commit), 'every sample pinned');
-        assert(corpora.every(c => c.label === 'shell' ? KINDS.includes(c.kind) : c.kind === null), 'a kind for each threat corpus, none for benign ones');
-        assert(KINDS.every(k => corpora.some(c => c.kind === k)), 'a corpus of every kind');
         const bench = corpora.filter(c => c.benchmark);
         assert(bench.some(c => c.label === 'shell') && bench.some(c => c.label === 'benign'), 'benchmark set has both labels');
-    });
-
-    test('sparse checkout: an exclude drops a file or a whole folder', () => {
-        const p = sparsePatterns({ subdir: 'v/', exclude: ['help', 'a b/x.php'] });
-        assert(p.includes('!/v/help/**') && p.includes('!/v/a b/x.php') && p.includes('!/v/a b/x.php/**'), p.join(' '));
-        assert(p.includes('/v/**/*.[pP][hH]*'), 'scanned names under the subdir');
     });
 
     test('re-flagging at a new Z-threshold equals a full rescore', () => {

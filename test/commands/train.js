@@ -7,16 +7,15 @@
 //
 // What keeps the numbers honest:
 // - Files are de-duplicated by MD5; a file that also ships in a benign
-//   project isn't counted as a threat.
-// - Near-identical threats (feature-set Jaccard >= --similar) are one group
+//   project isn't counted as a shell.
+// - Near-identical shells (feature-set Jaccard >= --similar) are one cluster
 //   and share a fold, so a variant of a training shell can't count as a
-//   held-out detection. An admin tool or vulnerable app is one group whole,
-//   so its pages are scored by a model that never saw the app.
+//   held-out detection.
 // - Benign corpora of the same family (e.g. every WordPress release) share a
 //   fold, so false positives are always measured on projects the model never saw.
 // - Folds and the benign cap are chosen by hashes, not a random stream, so
 //   adding or reordering corpora only moves the samples that changed.
-// - A lockbox of threat groups and benign families (ml.assignFolds()) stays out of
+// - A lockbox of clusters and families (ml.assignFolds()) stays out of
 //   cross-validation, so tuning can't fit it; --lockbox scores a finished
 //   recipe on it.
 // - The scores are the shipped arithmetic: the trees' leaves are rounded as
@@ -32,7 +31,7 @@ const os = require('os');
 const path = require('path');
 const { MODEL } = require('../lib/paths');
 const { readRows } = require('../lib/php');
-const { KINDS, loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
+const { loadCorpora, isCheckedOut, contentOnly } = require('../lib/corpora');
 const { phpConstant, loadScoring, constant } = require('../lib/scanner');
 const { rates, pct, groupBy } = require('../lib/util');
 const { tempDir } = require('../lib/cleanup');
@@ -46,7 +45,6 @@ const log = msg => process.stderr.write(`[${((Date.now() - t0) / 1000).toFixed(0
 const FP_BARS = [0.01, 0.002, 0.0005];
 const SIZE_BANDS = [[0, 100], [100, 200], [200, 400], [400, Infinity]];
 const PER_LOGIT = [0, 1, 2, 3, 4, 6, 8];
-const KIND_NAMES = { shell: 'webshells', tool: 'admin tools', vulnerable: 'vulnerable code' };
 const logit = p => Math.log(p / (1 - p));
 const mean = list => list.reduce((a, x) => a + x, 0) / list.length;
 const p1 = x => (100 * x).toFixed(1);
@@ -128,12 +126,12 @@ function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     const anomalyScore = constant(ctx, 'ANOMALY_SCORE'), criticalScore = constant(ctx, 'CRITICAL_SCORE');
     const line = (label, hit) => {
         const r = rates(mal, ben, hit), hitClusters = new Set(mal.filter(hit).map(d => d.group)).size;
-        console.log(`${label.padEnd(26)} threats ${String(r.tp).padStart(5)}/${r.nMal} (${pct(r.tp, r.nMal).padStart(6)})  ` +
-            `groups ${String(hitClusters).padStart(4)}/${clusters}   false positives ${String(r.fp).padStart(5)}/${r.nBen} (${pct(r.fp, r.nBen)})`);
+        console.log(`${label.padEnd(26)} shells ${String(r.tp).padStart(5)}/${r.nMal} (${pct(r.tp, r.nMal).padStart(6)})  ` +
+            `clusters ${String(hitClusters).padStart(4)}/${clusters}   false positives ${String(r.fp).padStart(5)}/${r.nBen} (${pct(r.fp, r.nBen)})`);
     };
-    console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique threats in ${clusters} groups, ` +
+    console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique shells in ${clusters} clusters, ` +
         `${ben.length} unique benign files in ${new Set(ben.map(d => d.family)).size} families (whole families held out; ` +
-        `the lockbox's ${lockbox.filter(d => d.label).length} threats and ${lockbox.filter(d => !d.label).length} benign files left out)`);
+        `the lockbox's ${lockbox.filter(d => d.label).length} shells and ${lockbox.filter(d => !d.label).length} benign files left out)`);
     console.log(`${buckets} buckets, ${opts.trees} trees of up to ${opts.leaves} leaves, learning rate ${opts.lr}, benign cap ${opts.cap}/corpus, ` +
         `bias ${bias.toFixed(3)} (ml >= ${threshold} flags ${p1(opts.fp)}% of held-out benign files), ${((Date.now() - t0) / 1000).toFixed(0)}s\n`);
     line('rules only (anomaly)', d => d.ruleAnomaly);
@@ -152,13 +150,13 @@ function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     [['rules + ML', true, true], ['rules only', true, false], ['ML only', false, true], ['neither', false, false]].forEach(([label, rules, model]) => {
         const inQ = d => (d.ruleScore >= anomalyScore) === rules && (d.cvScore >= threshold) === model;
         const r = rates(mal, ben, inQ);
-        console.log(`  ${label.padEnd(12)} threats ${String(r.tp).padStart(5)} (${pct(r.tp, r.nMal).padStart(6)})   benign ${String(r.fp).padStart(6)} (${pct(r.fp, r.nBen).padStart(6)})`);
+        console.log(`  ${label.padEnd(12)} shells ${String(r.tp).padStart(5)} (${pct(r.tp, r.nMal).padStart(6)})   benign ${String(r.fp).padStart(6)} (${pct(r.fp, r.nBen).padStart(6)})`);
     });
     const php = mal.filter(d => !d.foreign);
     console.log(`\nPHP files only (ASP/JSP/CGI in PHP-named files left out):`);
     [['rules only', d => d.ruleAnomaly], [`rules or ml >= ${threshold}`, d => d.ruleAnomaly || d.cvScore >= threshold]].forEach(([label, hit]) => {
         const tp = php.filter(hit).length;
-        console.log(`  ${label.padEnd(24)} threats ${tp}/${php.length} (${pct(tp, php.length)})`);
+        console.log(`  ${label.padEnd(24)} shells ${tp}/${php.length} (${pct(tp, php.length)})`);
     });
     if (args['by-family']) {
         console.log(`\nFalse positives per benign family (held out):  rules   ml>=${threshold}`);
@@ -238,10 +236,9 @@ function topOfRelease(mal, injected, ben, ctx, perLogit) {
 
 /**
  * The numbers every model experiment is compared on, from held-out logits
- * (cvLogit): detection at fixed false-positive rates of threats on their own,
- * webshells injected into a legitimate file (ML alone), threats one of a
- * kind (a cluster of one) and each kind of threat, with the objective, the
- * mean of the first two; false positives at the
+ * (cvLogit): detection at fixed false-positive rates of shells on their own,
+ * injected into a legitimate file (ML alone) and one of a kind (a cluster of
+ * one), with the objective, the mean of the first two; false positives at the
  * shipped bar, by size and by family; injected shells the threat score flags;
  * and how often a shell tops a release's files, for each ML_LOGIT_POINTS.
  */
@@ -256,8 +253,6 @@ function metrics(samples, injected, ctx) {
     const perLogit = [...new Set(PER_LOGIT.concat(constant(ctx, 'ML_LOGIT_POINTS')))].sort((a, b) => a - b);
     const m = {
         standalone: caughtAt(mal),
-        kinds: KINDS.map(kind => ({ kind, list: mal.filter(d => d.kind === kind) })).filter(k => k.list.length)
-            .map(k => ({ kind: k.kind, n: k.list.length, caught: caughtAt(k.list) })),
         injected: caughtAt(injected),
         novel: caughtAt(mal.filter(d => clusters.get(d.group).length === 1)),
         caught: rate(mal, d => d.cvLogit >= T),
@@ -280,14 +275,13 @@ function printScorecard(title, m, ctx, extra) {
     const worst = m.families.filter(f => f.n >= 300 && f.name !== 'wordpress').slice(0, 6);
     console.log(`\n${title}`);
     console.log(`  objective: mean of the next two lines         ${p1(m.objective)}%`);
-    console.log(`  threats caught at 1 / 0.2 / 0.05% FP         ${bars(m.standalone)}`);
-    console.log(`  injected webshells (ML alone), same bars     ${bars(m.injected)}`);
-    console.log(`  one-of-a-kind threats, same bars             ${bars(m.novel)}`);
-    m.kinds.forEach(k => console.log(`  ${(KIND_NAMES[k.kind] + ' (' + k.n + '), same bars').padEnd(44)} ${bars(k.caught)}`));
+    console.log(`  shells caught at 1 / 0.2 / 0.05% FP          ${bars(m.standalone)}`);
+    console.log(`  injected shells (ML alone), same bars        ${bars(m.injected)}`);
+    console.log(`  one-of-a-kind shells, same bars              ${bars(m.novel)}`);
     console.log(`  false positives at ml >= ${T}                  ${p1(m.fp)}%   by feature bits <100 / 100-199 / 200-399 / 400+: ${bars(m.fpBySize)}`);
     console.log(`  families at ml >= ${T}                         ${(wp ? [wp] : []).concat(worst).map(f => `${f.name} ${p1(f.fp)}%`).join('   ')}`);
-    console.log(`  injected webshells caught (rules + ML points) ${p1(m.flagged)}%`);
-    console.log(`  threat is the top file of a release          dropped in ${p1(top.dropped)}%   injected ${p1(top.injected)}%`);
+    console.log(`  injected shells caught (rules + ML points)   ${p1(m.flagged)}%`);
+    console.log(`  shell is the top file of a release           dropped in ${p1(top.dropped)}%   injected ${p1(top.injected)}%`);
     console.log(`    by ML_LOGIT_POINTS, dropped / injected     ${m.top.map(t => `${t.perLogit}${t.perLogit === K ? '*' : ''}: ${p1(t.dropped)} / ${p1(t.injected)}`).join('   ')}`);
     (extra || []).forEach(line => console.log(line));
 }
@@ -299,10 +293,9 @@ function printSpread(runs, ctx) {
     console.log(`\nSeed spread over ${runs.length} runs (mean, lowest .. highest); a difference inside it is noise:`);
     [
         ['objective', m => m.objective],
-        ['threats caught at 0.2% FP', m => m.standalone[1]],
+        ['shells caught at 0.2% FP', m => m.standalone[1]],
         ['injected (ML alone) at 0.2% FP', m => m.injected[1]],
         ['one-of-a-kind at 0.2% FP', m => m.novel[1]],
-        ...runs[0].kinds.map(k => [`${KIND_NAMES[k.kind]} at 0.2% FP`, m => m.kinds.find(x => x.kind === k.kind).caught[1]]),
         [`false positives at ml >= ${T}`, m => m.fp],
         ['injected caught (rules + ML points)', m => m.flagged],
         ['top file of a release, dropped', m => top(m).dropped],
@@ -322,8 +315,7 @@ async function train() {
     const ctx = loadScoring();
     const { samples, files, dropped } = ml.buildSamples(corpora, ctx);
     const mal = samples.filter(d => d.label), ben = samples.filter(d => !d.label);
-    log(`${files} files -> ${mal.length} unique threats (${KINDS.map(k => `${mal.filter(d => d.kind === k).length} ${KIND_NAMES[k]}`).join(', ')}), ` +
-        `${ben.length} unique benign (dropped: ${dropped.htaccess} .htaccess, ` +
+    log(`${files} files -> ${mal.length} unique shells, ${ben.length} unique benign (dropped: ${dropped.htaccess} .htaccess, ` +
         `${dropped.notCode} non-code and ${dropped.notShells} listed non-shell files in shell collections, ` +
         `${dropped.conflicts} shell-collection files also found in benign projects)`);
     ml.assignGroups(samples, buckets, opts.similar);
@@ -331,8 +323,8 @@ async function train() {
     const lockbox = samples.filter(d => d.fold === ml.LOCKBOX), dev = samples.filter(d => d.fold !== ml.LOCKBOX);
     const devMal = dev.filter(d => d.label), devBen = dev.filter(d => !d.label);
     const clusters = new Set(devMal.map(d => d.group)).size;
-    log(`${new Set(mal.map(d => d.group)).size} threat groups (Jaccard >= ${opts.similar}, a tool or vulnerable app whole), ${new Set(ben.map(d => d.family)).size} benign families; ` +
-        `the lockbox holds ${new Set(lockbox.filter(d => d.label).map(d => d.group)).size} threat groups and the families ` +
+    log(`${new Set(mal.map(d => d.group)).size} shell clusters (Jaccard >= ${opts.similar}), ${new Set(ben.map(d => d.family)).size} benign families; ` +
+        `the lockbox holds ${new Set(lockbox.filter(d => d.label).map(d => d.group)).size} clusters and the families ` +
         `${[...new Set(lockbox.filter(d => !d.label).map(d => d.family))].sort().join(', ')}`);
     const injected = await ml.injectSamples(samples, ml.featureKey());
     ruleScoreInjected(injected, ctx);
@@ -361,7 +353,7 @@ async function train() {
     printReport(devMal, devBen, clusters, lockbox, bias, ctx);
     printInjected(devInjected, ctx);
     if (args.dump) {
-        const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, kind: d.kind, ruleScore: d.ruleScore, ml: d.cvScore, logit: d.cvLogit }, extra));
+        const line = (d, extra) => JSON.stringify(Object.assign({ id: d.id, corpus: d.corpus, family: d.family, label: d.label, ruleScore: d.ruleScore, ml: d.cvScore, logit: d.cvLogit }, extra));
         const injectedLine = (x, extra) => line(x.shell, Object.assign({ id: x.shell.id + ' -> ' + x.host.id, host: x.host.corpus, injected: true, ruleScore: x.ruleScore, ml: x.cvScore, logit: x.cvLogit }, extra));
         const out = dev.map(d => line(d)).concat(devInjected.map(x => injectedLine(x)),
             args.lockbox ? lockbox.map(d => line(d, { lockbox: true })).concat(boxInjected.map(x => injectedLine(x, { lockbox: true }))) : []);
@@ -373,11 +365,11 @@ async function train() {
     const T = logit(constant(ctx, 'ML_THRESHOLD'));
     const own = list => p1(list.filter(d => d.ownLogit >= T).length / list.length);
     printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, [
-        `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          threats ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
+        `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          shells ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
         `   false positives ${own(pool.filter(d => !d.label))}% (held out ${p1(cv.fp)}%)`,
     ]);
     if (args.lockbox) {
-        printScorecard(`Lockbox (${lockbox.filter(d => d.label).length} threats, ${lockbox.filter(d => !d.label).length} benign files; ` +
+        printScorecard(`Lockbox (${lockbox.filter(d => d.label).length} shells, ${lockbox.filter(d => !d.label).length} benign files; ` +
             'scored by a model trained on everything else):', metrics(lockbox, boxInjected, ctx), ctx);
     }
     for (const dir of args.check || []) await checkDir(dir, finalModel, ctx);
@@ -409,7 +401,7 @@ one model per cross-validation fold plus the final one with LightGBM
 (test/run setup --python installs it), sets their bias so that ML_THRESHOLD
 flags --fp of the held-out benign files, and prints held-out detection and
 false-positive rates: overall, at several ML thresholds, combined with the
-rules, and per benign family. A lockbox of threat groups and benign
+rules, and per benign family. A lockbox of shell clusters and benign
 families stays out of cross-validation; score it (--lockbox) only to check a
 finished recipe, never to tune one.
 
@@ -429,7 +421,7 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         seed: { type: 'string', default: '1', help: 'random seed (row and bucket sampling)' },
         repeat: { type: 'string', default: '1', help: 'cross-validate this many times with other seeds and report the spread' },
         cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
-        similar: { type: 'string', default: '0.8', help: 'Jaccard at which threats are one group' },
+        similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
         list: { type: 'boolean', help: 'held-out misses and false positives' },
         check: { type: 'string', multiple: true, arg: 'dir', help: 'how many files in a trusted dir get flagged (repeatable)' },

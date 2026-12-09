@@ -318,7 +318,6 @@
 	url = https://github.com/glpi-project/glpi.git
 	shallow = true
 	family = glpi
-	exclude = lib/jqueryplugins/jquery-file-upload
 [submodule "test/corpora/noise/glpi-9.5.0"]
 	path = test/corpora/noise/glpi-9.5.0
 	url = https://github.com/glpi-project/glpi.git
@@ -1104,7 +1103,7 @@
 	family = 4shen-webshell-benign
 	subdir = dataset/benign
 	shallow = true
-	exclude = bartblaze/PHP-backdoors-master, ethicalhack3r/DVWA-master, s4n7h0/xvwa-master, vrana/adminer-master, prasathmani/tinyfilemanager-master, kalcaddle/KodExplorer-master/plugins/adminer, cytopia/devilbox-master/.devilbox/www/htdocs/vendor/adminer-4.6.3-en.php, cytopia/devilbox-master/.devilbox/www/htdocs/vendor/adminer-4.7.5-en.php
+	exclude = bartblaze/PHP-backdoors-master, ethicalhack3r/DVWA-master, s4n7h0/xvwa-master
 	release = false
 [submodule "test/corpora/positive/wso-ng"]
 	path = test/corpora/positive/wso-ng
@@ -1224,55 +1223,3 @@
 	path = test/corpora/noise/boltcms-v3.4.9
 	url = https://github.com/bolt/bolt.git
 	family = boltcms
-[submodule "test/corpora/positive/tinyfilemanager"]
-	path = test/corpora/positive/tinyfilemanager
-	url = https://github.com/prasathmani/tinyfilemanager.git
-	family = tinyfilemanager
-	kind = tool
-[submodule "test/corpora/positive/alexantr-filemanager"]
-	path = test/corpora/positive/alexantr-filemanager
-	url = https://github.com/alexantr/filemanager.git
-	family = alexantr-filemanager
-	kind = tool
-[submodule "test/corpora/positive/filethingie"]
-	path = test/corpora/positive/filethingie
-	url = https://github.com/leefish/filethingie.git
-	family = filethingie
-	kind = tool
-	exclude = locales, plugins
-[submodule "test/corpora/positive/phpminiadmin"]
-	path = test/corpora/positive/phpminiadmin
-	url = https://github.com/osalabs/phpminiadmin.git
-	family = phpminiadmin
-	kind = tool
-	exclude = samples
-[submodule "test/corpora/positive/jquery-file-upload"]
-	path = test/corpora/positive/jquery-file-upload
-	url = https://github.com/blueimp/jQuery-File-Upload.git
-	family = jquery-file-upload
-	kind = vulnerable
-	subdir = server/php
-[submodule "test/corpora/positive/sqli-labs"]
-	path = test/corpora/positive/sqli-labs
-	url = https://github.com/Audi-1/sqli-labs.git
-	family = sqli-labs
-	kind = vulnerable
-	exclude = sql-connections
-[submodule "test/corpora/positive/upload-labs"]
-	path = test/corpora/positive/upload-labs
-	url = https://github.com/c0ny1/upload-labs.git
-	family = upload-labs
-	kind = vulnerable
-[submodule "test/corpora/positive/dvwa"]
-	path = test/corpora/positive/dvwa
-	url = https://github.com/digininja/DVWA.git
-	family = dvwa
-	kind = vulnerable
-	subdir = vulnerabilities
-	exclude = api, bac, captcha, cryptography, csp, csrf, javascript, open_redirect, weak_id, xss_d, xss_r, xss_s, authbypass/help, brute/help, exec/help, fi/help, sqli/help, sqli_blind/help, upload/help
-[submodule "test/corpora/positive/owasp-vwa"]
-	path = test/corpora/positive/owasp-vwa
-	url = https://github.com/OWASP/Vulnerable-Web-Application.git
-	family = owasp-vwa
-	kind = vulnerable
-	exclude = XSS

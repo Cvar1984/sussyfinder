@@ -92,9 +92,7 @@ function decodeBits(hex) {
  * .htaccess files, shell-collection files that can't run (isRunnable) or
  * aren't shells (test/corpora/not-shells.txt),
  * and exact copies (by MD5); a file that also ships in a benign project is
- * benign, and a copy in a webshell collection takes the kind of a corpus that
- * says more (an admin tool, vulnerable code). Keeps `hex` for the first
- * `keepHex` samples (scorer parity checks).
+ * benign. Keeps `hex` for the first `keepHex` samples (scorer parity checks).
  */
 function buildSamples(corpora, ctx, { keepHex = 500 } = {}) {
     const all = [];
@@ -108,7 +106,7 @@ function buildSamples(corpora, ctx, { keepHex = 500 } = {}) {
             if (c.label === 'shell' && !isRunnable(d)) { dropped.notCode++; return; }
             if (c.label === 'shell' && notShells().has(d.md5)) { dropped.notShells++; return; }
             all.push({
-                id: c.name + '/' + d.path, corpus: c.name, family: c.family, label: c.label === 'shell' ? 1 : 0, kind: c.kind, md5: d.md5,
+                id: c.name + '/' + d.path, corpus: c.name, family: c.family, label: c.label === 'shell' ? 1 : 0, md5: d.md5,
                 file: path.join(c.dir, d.path), size: d.size,
                 foreign: !d.has_php, bits: decodeBits(d.ml_features), unitBits: (d.ml_units || []).map(decodeBits),
                 hex: all.length < keepHex ? d.ml_features : null,
@@ -120,22 +118,19 @@ function buildSamples(corpora, ctx, { keepHex = 500 } = {}) {
     const unique = new Map();
     for (const d of all) {
         if (d.label && benignMd5.has(d.md5)) { dropped.conflicts++; continue; }
-        const k = d.label + d.md5, first = unique.get(k);
-        if (!first) { d.copies = 1; unique.set(k, d); continue; }
-        first.copies++;
-        if (first.kind === 'shell' && d.kind !== 'shell') first.kind = d.kind;
+        const k = d.label + d.md5;
+        if (unique.has(k)) unique.get(k).copies++;
+        else { d.copies = 1; unique.set(k, d); }
     }
     return { samples: [...unique.values()], files: all.length, dropped };
 }
 
 const popcnt = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24; };
 /**
- * Group near-identical threats (feature-set Jaccard >= `similar`), so a
- * variant of a training shell can't count as a held-out catch. An admin tool
- * or vulnerable app is grouped whole with its family as well: its pages share
- * their boilerplate, and the question is whether an app the model never saw
- * is caught. Benign samples are grouped by family. Sets d.group; a group is
- * named by its smallest MD5, which doesn't depend on listing order.
+ * Group near-identical shells (feature-set Jaccard >= `similar`), so a variant
+ * of a training shell can't count as a held-out catch; benign samples are
+ * grouped by family. Sets d.group; a cluster is named by its smallest MD5,
+ * which doesn't depend on listing order.
  */
 function assignGroups(samples, buckets, similar) {
     const mal = samples.filter(d => d.label);
@@ -154,12 +149,6 @@ function assignGroups(samples, buckets, similar) {
             if (inter / (mal[a].bits.length + mal[b].bits.length - inter) >= similar) parent[find(a)] = find(b);
         }
     }
-    const project = new Map();
-    mal.forEach((d, i) => {
-        if (!d.kind || d.kind === 'shell') return;
-        if (project.has(d.family)) parent[find(i)] = find(project.get(d.family));
-        else project.set(d.family, i);
-    });
     const name = new Map();
     mal.forEach((d, i) => { const r = find(i); if (!name.has(r) || d.md5 < name.get(r)) name.set(r, d.md5); });
     mal.forEach((d, i) => { d.group = 'shell:' + name.get(find(i)); });
@@ -213,8 +202,7 @@ function capPerCorpus(benign, cap) {
 // --- The injected-shell set ---
 
 /**
- * Each PHP webshell (kind 'shell': a backdoor is what gets hidden in a
- * legitimate file) inserted into a legitimate host file of its own fold, so
+ * Each PHP shell inserted into a legitimate host file of its own fold, so
  * the model that holds the shell out never saw the host's project family
  * either, and the other models may train on it (--augment). The rows come
  * from test/php/inject.php, cached in the row cache. Resolves to
@@ -224,7 +212,7 @@ async function injectSamples(samples, key) {
     const asRow = d => ({ has_php: !d.foreign, is_htaccess: false, size: d.size });
     const hostsByFold = groupBy(samples.filter(d => !d.label && isHost(asRow(d))), d => d.fold);
     const pairs = [];
-    for (const [fold, shells] of groupBy(samples.filter(d => d.kind === 'shell' && !d.foreign), d => d.fold)) {
+    for (const [fold, shells] of groupBy(samples.filter(d => d.label && !d.foreign), d => d.fold)) {
         pairUp(shells.map(d => ({ key: d.md5, d })), (hostsByFold.get(fold) || []).map(d => ({ key: d.id, d }))).forEach(({ shell, host }) => {
             const id = shell.d.id + ' -> ' + host.d.id;
             if (!/[\t\n]/.test(id)) pairs.push({ shellPath: shell.d.file, hostPath: host.d.file, id, shell: shell.d, host: host.d });

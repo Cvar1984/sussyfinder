@@ -1,16 +1,18 @@
-# Files in the threat corpora (test/corpora/positive/) that are not threats: libraries,
-# empty files, configuration, phpinfo pages, include stubs, toolkit pages with no
-# capability of their own, and the pages around a vulnerable app's bugs (forms, page
-# shells, fixed versions). Training and the benchmark leave them out (every copy, by
-# MD5). One per line: md5, the sample it was found as, and why.
+# Files in the webshell collections that are not webshells: libraries, empty files,
+# configuration, phpinfo pages, include stubs and toolkit pages with no capability of
+# their own. Training and the benchmark leave them out (every copy, by MD5). One per
+# line: md5, the sample it was found as, and why.
 47276f6d9ed0c4b8277e4910ad910651  b374k/base/jsPacker.php  # PHP port of the Dean Edwards JavaScript packer (a library)
 29f61d48b3be6cc37dc4aeeb0d60f781  tanjiti-webshell-sample/php/29f61d48b3be6cc37dc4aeeb0d60f781.php  # PHP port of the Dean Edwards JavaScript packer (a library)
+bb4e7c925a14552da321db28af2de597  b374k/module/database.php  # b374k's database tab: a SQL client page, no execution of its own
 73ad4c144fa2021270c2411f5a7ac8a1  b374k/module/mail.php  # b374k's mail tab: a mail form, no execution of its own
 5ebd9d7c00f24e245cfaf0d9abb9996a  b374k/module/convert.php  # b374k's convert tab: an encode/decode form, no execution of its own
 f6ea0f271cdba45734f7a5e3352ff93d  b374k/module/processes.php  # b374k's processes tab: a process-list page, no execution of its own
 87b6a75d418407fcbd81fb46c2f52f26  b374k/base/layout.php  # b374k's page layout: HTML/CSS/JS chrome, no execution of its own
 bfd170c3c77c43bb80c1fdf01f94d920  b374k/base/resources.php  # b374k's resources: packed icon and MIME-type assets, returned (gzinflate) not executed
 b93b852373b168a6d765edca24c66807  tanjiti-webshell-sample/php/b93b852373b168a6d765edca24c66807.php  # b374k's mail tab: a mail form, no execution of its own
+5fbe4d8edeb2769eda5f4add9bab901e  blackarch-webshells/php/mysql_tool.php  # MySQL backup/restore tool (2003), an admin utility
+866ce456008af7ab0ce0da60e3f3dac6  xl7dev-webshell/Php/mysql_tool.php  # MySQL backup/restore tool (2003), an admin utility
 87948fb4b8839fe517f2d9636d8676e7  tanjiti-webshell-sample/php/87948fb4b8839fe517f2d9636d8676e7.php  # empty PHP block
 0bdfbc07bc33da24eeec2ebc073b2493  tanjiti-webshell-sample/php/a15692f651caf9a320f53a5364c2406d.php  # phpinfo() only
 a15692f651caf9a320f53a5364c2406d  xl7dev-webshell/Php/phpinfo.php  # phpinfo() only
@@ -42,79 +44,6 @@ e0459b1edf3669bce2311cdf2a80ba44  4shen-webshell/S9MF/S9MF-php-webshell-bypass-m
 b612b42f0f9613826a7f9071234a8c90  4shen-webshell/health901/webshell-master/config.php  # configuration of a shell kit (an array, no code)
 ce407ff5715c837d02b1aba7975bf512  4shen-webshell/health901/webshell-master/modules/php/script.php  # empty PHP block
 2c40d15aad6fd890cef1f40b3d74573c  4shen-webshell/health901/webshell-master/html/ajax.php  # a shell kit's view: echoes data its controller set, no execution of its own
+5ed4519f85790416246ed870e4827f27  josexv1-wso-webshell/adminer.php  # Adminer, a database admin tool (an admin utility)
 a5216efd03ca6948e691fd4ed1c01112  slopshell/sloppy_client.php  # slopShell's operator client: drives planted shells from the attacker's machine, never planted itself
 9df79b77a3fe1a7654acc7cd5e1ca8b2  slopshell/chatsession.php  # slopShell's operator-side session store (database calls), never planted
-0fc6a82d1d49f971f3de3ef18d216524  filethingie/config.sample.php  # File Thingie's sample configuration (settings, no code)
-4bf653f46c7a7ed2e67f7cc6ddf5a358  filethingie/hooks.php  # File Thingie's plugin hook stubs (comments, no code)
-bb8fd7729abc4daedf26c7fef761ece2  jquery-file-upload/index.php  # loads UploadHandler.php and starts it: the upload bug is the handler's
-3a572e813575bff874e934d7f4e63e4e  sqli-labs/Less-44/failed.php  # sqli-labs login failure page: a message, no query
-a9903288c5abb2a40423645fa7691e86  sqli-labs/Less-24/index.php  # sqli-labs login form: posts to the lesson's login page, no query of its own
-5402121111b0ed029e7f9a0d1a1ef525  sqli-labs/Less-42/index.php  # sqli-labs login form: posts to the lesson's login page, no query of its own
-0974bea6904f5784b9a93a6b96d5c02e  sqli-labs/Less-43/index.php  # sqli-labs login form: posts to the lesson's login page, no query of its own
-d7a70215078c8b6ab878f4f536340a86  sqli-labs/Less-44/index.php  # sqli-labs login form: posts to the lesson's login page, no query of its own
-5d82b03be79d1d71546d92ce4539bbdb  sqli-labs/Less-45/index.php  # sqli-labs login form: posts to the lesson's login page, no query of its own
-3e5544265cc8b06d31393ff364bac2e9  sqli-labs/Less-24/logged-in.php  # sqli-labs password-change form: posts to the lesson's page, no query of its own
-c1142561b410e5d50bd74f8fea041760  sqli-labs/Less-44/logged-in.php  # sqli-labs password-change form: posts to the lesson's page, no query of its own
-afbc987c078d8e7cfc88dd3526153149  sqli-labs/Less-24/new_user.php  # sqli-labs sign-up form, no query of its own
-fbefc283af1cc66b2f2e25e25c5b329f  sqli-labs/Less-24/login.php  # sqli-labs login with both fields escaped: the lesson's injection is second-order, in pass_change.php
-75dc52914989807972cf12d2f5f14d51  sqli-labs/Less-24/login_create.php  # sqli-labs sign-up with the fields escaped on insert: the lesson's injection is second-order, in pass_change.php
-9dccf462d245f55ac3e0cdb0e5401f5b  sqli-labs/Less-38/phpinfo.php  # phpinfo page
-10b04add9316bda3ec0255b1f795ac17  upload-labs/common.php  # upload-labs helper: a file-name function
-134c1f0ed260d37e1ac3ee917357a526  upload-labs/config.php  # upload-labs configuration (constants)
-fbb8f2ad97147daf38012b25ede6f6a2  upload-labs/footer.php  # upload-labs page footer
-2df1610c3013f3405307127c15fbe862  upload-labs/head.php  # upload-labs page header
-ce835e2e5fe2ae9c02a04fd39eac069c  upload-labs/index.php  # upload-labs start page: links to the passes
-5331e8dcf932a69a3491e7e2ba6e9c76  upload-labs/menu.php  # upload-labs menu
-0227d74fe5e983f4d835ae508390a566  upload-labs/rmdir.php  # upload-labs reset: empties its own upload folder
-aded6562e6f5d7165916182e3f98631f  upload-labs/upload/readme.php  # echoes a line of text, nothing else
-c4e4829710578187cf8d86b008572002  upload-labs/Pass-01/helper.php  # upload-labs hint: echoes the pass's hint text
-917e78f7900e5f09ac3529a3040cdf88  upload-labs/Pass-02/helper.php  # upload-labs hint: echoes the pass's hint text
-48d1d3665ac57d19c70472e88c99b5a5  upload-labs/Pass-03/helper.php  # upload-labs hint: echoes the pass's hint text
-17c0e0868b9cb85bccba176699815ea8  upload-labs/Pass-04/helper.php  # upload-labs hint: echoes the pass's hint text
-6b77534228a55aa15f244767afa6cab2  upload-labs/Pass-05/helper.php  # upload-labs hint: echoes the pass's hint text
-d45a3c3242121846bea0078c7eadb014  upload-labs/Pass-06/helper.php  # upload-labs hint: echoes the pass's hint text
-a1c7ae3442247760217d9d4a6bcf10c3  upload-labs/Pass-08/helper.php  # upload-labs hint: echoes the pass's hint text
-1c64b71bfc986f1b228e83aad6915f2c  upload-labs/Pass-10/helper.php  # upload-labs hint: echoes the pass's hint text
-3618b8def7a353288555edf74030b0a1  upload-labs/Pass-11/helper.php  # upload-labs hint: echoes the pass's hint text
-4451a0d03e2dd8509e0f464dfdc860df  upload-labs/Pass-12/helper.php  # upload-labs hint: echoes the pass's hint text
-61b1e906d6021aca3436a050a31c1046  upload-labs/Pass-14/helper.php  # upload-labs hint: echoes the pass's hint text
-7db3c133f59b6a6c27013cf6044df1ef  upload-labs/Pass-15/helper.php  # upload-labs hint: echoes the pass's hint text
-638d39a4991879e0872e5116026238d5  upload-labs/Pass-16/helper.php  # upload-labs hint: echoes the pass's hint text
-338306deeab706236b6388590fae3cce  upload-labs/Pass-17/helper.php  # upload-labs hint: echoes the pass's hint text
-9fc5d61d3f6d88b9430a2a4ece3c71a9  upload-labs/Pass-18/helper.php  # upload-labs hint: echoes the pass's hint text
-62fe1abb57111b891d8f4ab1d3b85399  upload-labs/Pass-20/helper.php  # upload-labs hint: echoes the pass's hint text
-6f997db3186b92fb3f93864030476ec9  upload-labs/Pass-21/helper.php  # upload-labs hint: echoes the pass's hint text
-e3be0b37c7e50a5f55baa4a2e581a07a  dvwa/authbypass/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-e98baf4697943de21370a6e0d7bc1942  dvwa/brute/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-34805368c6c82c9f0891970e53e9d286  dvwa/exec/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-09d4e6fa71a8c56dd8d489843fa3ac8c  dvwa/sqli/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-f2329e65f8ec1f0e90b4593cecfc860e  dvwa/sqli_blind/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-6fa04971229db8951d787351a32d4432  dvwa/upload/index.php  # DVWA lesson page: loads the level's file and shows the form, the bug is elsewhere
-c235ab7c7750109ee3dbaed9cdf96946  dvwa/authbypass/source/low.php  # empty PHP block
-6b74e193c2ec2477882004be683bc84f  dvwa/authbypass/source/medium.php  # DVWA access check: lets only the admin in
-791858ccc3f72c8035af5102de556e56  dvwa/authbypass/source/high.php  # DVWA access check: lets only the admin in
-5a72a117071df6f7809764b23cdc3ef4  dvwa/authbypass/source/impossible.php  # DVWA access check: lets only the admin in
-e34dd31c7b347bc8188e4a8dcd5e7e8f  dvwa/authbypass/get_user_data.php  # DVWA user list: a fixed query (the lesson's bug is the missing access check)
-1bec42e28fff6765e23f2011056cec7d  dvwa/brute/source/medium.php  # DVWA login with both fields escaped (the lesson is password guessing)
-e67e31deb6094d17c4a16c3868a77719  dvwa/brute/source/high.php  # DVWA login with both fields escaped (the lesson is password guessing)
-78bca71b24c38e205045f79e4c85e324  dvwa/brute/source/impossible.php  # DVWA's fixed login: prepared statements
-04cc0352560dbf4161d629bd5510b499  dvwa/exec/source/impossible.php  # DVWA's fixed command execution: only a checked IP address reaches the command
-b5e1b169151bd196ea154729c048e0e8  dvwa/fi/file1.php  # DVWA file-inclusion sample page (static content)
-1e4cf7d06ab1ccc38e1b4df5f3b0c9d5  dvwa/fi/file2.php  # DVWA file-inclusion sample page (static content)
-e10d811c7890792a86212942ecfbd15d  dvwa/fi/file3.php  # DVWA file-inclusion sample page (static content)
-41575226ec11372d6c41791f718cff23  dvwa/fi/file4.php  # DVWA file-inclusion sample page (static content)
-f5e26828f9a35579e9c76625482a9ab9  dvwa/fi/include.php  # DVWA file-inclusion start page: links to the sample pages
-a038c738e73ff14dcecd46b40f6152eb  dvwa/fi/source/low.php  # DVWA file-inclusion level: picks the page name, the include is in fi/index.php
-d59003cabd1ceb668363f7741f9f0faa  dvwa/fi/source/medium.php  # DVWA file-inclusion level: picks the page name, the include is in fi/index.php
-79c332f07448488a49d283f593590ae3  dvwa/fi/source/high.php  # DVWA file-inclusion level: picks the page name, the include is in fi/index.php
-7320672b7a00053583015576775a320b  dvwa/fi/source/impossible.php  # DVWA file-inclusion level: picks the page name, the include is in fi/index.php
-6461f1c8d866717ad034f6f364c3ba8f  dvwa/sqli/session-input.php  # DVWA input form: stores the id in the session, no query
-c8f4c39554046d5bf0271b8903d2e5b5  dvwa/sqli/test.php  # DVWA MSSQL connection test: a fixed query
-4a0cc20f6a2db619c0462a8dd243c7ea  dvwa/sqli/source/impossible.php  # DVWA's fixed SQL query: a prepared statement
-6728fbed69ae350bb411d407b8bd54da  dvwa/sqli_blind/cookie-input.php  # DVWA input form: stores the id in a cookie, no query
-d35d2b96252d6f80c135d3a6bcc4eb10  dvwa/sqli_blind/source/impossible.php  # DVWA's fixed SQL query: a prepared statement
-2bbfae9546cbe2cadfcdafb58bcca49d  dvwa/upload/source/impossible.php  # DVWA's fixed upload: checks the type and re-encodes the image
-434470c33771ae0f6ccdaccd6085862c  dvwa/view_source.php  # DVWA source viewer: prints a lesson's source (a file read, not SQL, upload or execution)
-f97cdcbf9abab12e758153a4eceaf36a  dvwa/view_source_all.php  # DVWA source viewer: prints a lesson's source (a file read, not SQL, upload or execution)
-56f6fccae921d07f3c16ec128f50ccc5  owasp-vwa/FileInclusion/info.php  # phpinfo page
-855654942c60ba1d7c0591c42642b7a1  owasp-vwa/index.php  # OWASP VWA start page: links to the lessons

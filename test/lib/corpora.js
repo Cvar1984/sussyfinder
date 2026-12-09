@@ -1,14 +1,11 @@
-// The sample corpora: git submodules under test/corpora/positive/ (threats:
-// webshells, admin tools, vulnerable code; label 'shell') and
-// test/corpora/noise/ (legitimate code; label 'benign'), and how a sample is
-// labelled.
+// The sample corpora: git submodules under test/corpora/positive/ (webshells)
+// and test/corpora/noise/ (legitimate code), and how a sample is labelled.
 //
 // Extra .gitmodules keys, which git ignores: "family" (corpora held out
 // together in cross-validation), "subdir" (the part of the repository holding
-// samples), "exclude" (comma-separated folders or files under it that aren't
-// samples of that label, such as a backdoor collection inside a "benign"
-// dataset: setup leaves them out of the checkout, see sparsePatterns()),
-// "kind" (what a positive corpus holds, one of KINDS; webshells if unset),
+// samples), "exclude" (comma-separated folders under it that aren't samples of
+// that label, such as a backdoor collection inside a "benign" dataset: setup
+// leaves them out of the checkout, see sparsePatterns()),
 // "release = false" (benign code that isn't a release's own layout, such as a
 // dataset of many projects, so test/run whitelist doesn't add it) and "benchmark"
 // (part of the quick benchmark set).
@@ -17,15 +14,6 @@ const fs = require('fs');
 const path = require('path');
 const { ROOT, CORPORA, MAX_BUFFER } = require('./paths');
 const { readRows } = require('./php');
-
-/**
- * The kinds of threat a positive corpus holds: webshells and backdoors;
- * admin tools that hand a visitor the server's files or database (a
- * single-file file manager, Adminer), even behind a password; and code with a
- * hole: SQL injection, arbitrary upload, file inclusion or code execution.
- * All are threats (owner's call); test/run train reports each kind.
- */
-const KINDS = ['shell', 'tool', 'vulnerable'];
 
 function loadCorpora() {
     const subs = new Map();
@@ -42,11 +30,8 @@ function loadCorpora() {
     for (const s of subs.values()) {
         const m = /^test\/corpora\/(positive|noise)\/([^/]+)$/.exec(s.path);
         if (!m) continue;
-        const kind = m[1] === 'positive' ? s.kind || 'shell' : null;
-        if (s.kind && !KINDS.includes(s.kind)) throw new Error(`.gitmodules: ${s.path}: kind ${s.kind} is not one of ${KINDS.join(', ')}`);
-        if (s.kind && !kind) throw new Error(`.gitmodules: ${s.path}: only a positive corpus has a kind`);
         corpora.push({
-            name: m[2], path: s.path, label: m[1] === 'positive' ? 'shell' : 'benign', kind,
+            name: m[2], path: s.path, label: m[1] === 'positive' ? 'shell' : 'benign',
             family: s.family || m[2], subdir: s.subdir || '', dir: path.join(ROOT, s.path, s.subdir || ''),
             exclude: (s.exclude || '').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(Boolean),
             release: s.release !== 'false',
@@ -81,10 +66,9 @@ function benchmarkSet() {
 const isRunnable = row => !!row.has_php || (row.matched_tokens || []).includes('@foreign_code');
 
 /**
- * Files in the threat corpora that aren't threats (libraries, empty files,
- * configuration, the forms around a vulnerable app's bugs, ...), listed by MD5
- * in test/corpora/not-shells.txt: md5 => why. Every copy is left out of
- * training and the benchmark.
+ * Files in the webshell collections that aren't webshells (libraries, empty
+ * files, configuration, ...), listed by MD5 in test/corpora/not-shells.txt:
+ * md5 => why. Every copy is left out of training and the benchmark.
  */
 let notShellList = null;
 function notShells() {
@@ -98,7 +82,7 @@ function notShells() {
     return notShellList;
 }
 
-/** Whether a file from a threat corpus counts as a threat: it can run, and it isn't listed in not-shells.txt */
+/** Whether a file from a webshell collection counts as a shell: it can run, and it isn't listed as not a shell */
 const isShellSample = row => isRunnable(row) && !notShells().has(row.md5);
 
 /** Timestamps say when a corpus was copied, not anything about the file: score on content only */
@@ -116,7 +100,7 @@ const SCANNED = ['*.[sS][hH]*', '!*.[sS][hH]*.*', '*.[pP][hH]*', '*.[iI][nN][cC]
 
 /**
  * The sparse checkout of a corpus: the files the scanner reads, under its
- * subdir, minus its exclude folders and files. Everything else in a sample repository
+ * subdir, minus its exclude folders. Everything else in a sample repository
  * (READMEs, images, archives, JSP, piles of .txt) is never checked
  * out, and with a blob-less fetch never downloaded.
  */
@@ -124,7 +108,7 @@ function sparsePatterns(c) {
     const glob = p => p.replace(/[\\*?[\]!#]/g, '\\$&');
     const base = c.subdir ? '/' + glob(c.subdir.replace(/^\/+|\/+$/g, '')) : '';
     return SCANNED.map(p => p[0] === '!' ? '!' + base + '/**/' + p.slice(1) : base + '/**/' + p)
-        .concat(c.exclude.flatMap(x => ['!' + base + '/' + glob(x), '!' + base + '/' + glob(x) + '/**']));
+        .concat(c.exclude.map(x => '!' + base + '/' + glob(x) + '/**'));
 }
 
-module.exports = { KINDS, loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly, corpusRows, sparsePatterns };
+module.exports = { loadCorpora, isCheckedOut, corpus, benchmarkSet, isRunnable, notShells, isShellSample, contentOnly, corpusRows, sparsePatterns };
