@@ -118,7 +118,7 @@ $$
 
 A path through a tree tests several bits together (a request value is ordinary, a request value next to `eval` is not), which a plain weighted sum can't express, and each tree corrects the ones before it. The leaf values $v_t$ are stored as int16 with one scale for the whole model. Training sets $b$ so that `ML_THRESHOLD` flags a fixed share of the benign files the model never saw (`test/run train --fp`), so $P$ is not a probability, and every threshold below keeps its strictness when the model is retrained.
 
-A shell injected into a large legitimate file is diluted by the code around it, so each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
+A shell injected into a large legitimate file is diluted by the code around it, so the model also trains on each shell injected into a legitimate file, and each top-level function and class, plus a head and a tail window, is also scored on its own. A unit counts only when it clears $\tau$ (`ML_UNIT_FLOOR`) by itself:
 
 $$
 P = \max\left(P_{\mathrm{file}},\ \max_u \left\lbrace P_u : P_u \ge \tau \right\rbrace\right)
