@@ -10,6 +10,7 @@ const { ROOT, MODEL } = require('../lib/paths');
 const { isRunnable, loadCorpora } = require('../lib/corpora');
 const { loadScoring, constant, phpConstant } = require('../lib/scanner');
 const { sha1, groupBy } = require('../lib/util');
+const { pairUp } = require('../lib/inject');
 const { tempDir } = require('../lib/cleanup');
 const ml = require('../lib/ml');
 const selfcheck = require('../lib/selfcheck');
@@ -95,6 +96,8 @@ function jsTests() {
         }
         const rows = ml.layRows(items);
         assert(rows.count === 800 && items[3].r1 - items[3].r0 === 2 && rows.label[items[3].r0 + 1] === 0, 'rows: each file, then its units');
+        const weighed = ml.layRows([{ label: 1, bits: Uint16Array.of(1), unitBits: [Uint16Array.of(2)], weight: 0.5 }, { label: 0, bits: Uint16Array.of(3) }]);
+        assert(weighed.weight.join() === '0.5,0.5,1', 'weights: each row its file\'s, 1 unless set');
         const all = Uint32Array.from({ length: rows.count }, (_, i) => i), train = Uint32Array.from(items.map(d => d.r0));
         const params = { buckets: 2048, trees: 30, leaves: 7, lr: 0.3, min_leaf: 5, colsample: 1, subsample: 1, l2: 1 };
         const [r] = await ml.trainTrees(rows, [{ name: 'xor', seed: 1, train, score: all }], params);
@@ -169,6 +172,16 @@ function jsTests() {
         assert([...boxed(a)].sort().join() === [...boxed(b)].sort().join(), 'order changed the lockbox');
         for (const [, members] of groupBy(a, d => d.group)) assert(new Set(members.map(d => d.fold === ml.LOCKBOX)).size === 1, 'a group was split');
         assert([...boxed(a)].every(g => boxed(more).has(g)), 'adding groups moved one out of the lockbox');
+    });
+
+    test('injection hosts: the same whatever the order, copy 0 as with one copy, no host twice', () => {
+        const shells = Array.from({ length: 50 }, (_, i) => ({ key: 's' + i })), hosts = Array.from({ length: 200 }, (_, i) => ({ key: 'h' + i }));
+        const one = pairUp(shells, hosts), three = pairUp(shells.slice().reverse(), hosts.slice().reverse(), 3);
+        const first = list => list.filter(p => !p.copy).map(p => p.shell.key + '>' + p.host.key).sort().join();
+        assert(one.length === 50 && first(one) === first(three), 'copy 0 moved');
+        for (const [, list] of groupBy(three, p => p.shell.key)) {
+            assert(list.length >= 2 && new Set(list.map(p => p.host.key)).size === list.length, 'hosts of ' + list[0].shell.key);
+        }
     });
 
     test('benign cap picks the same files whatever the order', () => {

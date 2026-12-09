@@ -3,12 +3,12 @@
 python -I gbdt.py JOB_DIR
 
 JOB_DIR holds job.json, naming the directory with every feature row (each
-file followed by its units) as a sparse binary matrix and a label per row,
-and per model the rows it trains on and the rows it scores. Each model is
-trained on its rows with class-balanced weights, its leaf values rounded to
-the int16 grid that ml-model.json stores, its rows scored with the rounded
-trees (so the scores are the shipped model's) and the model written in
-ml-model.json's form.
+file followed by its units) as a sparse binary matrix, a label and a weight
+per row, and per model the rows it trains on and the rows it scores. Each
+model is trained on its rows with their weights, scaled so that both classes
+weigh the same, its leaf values rounded to the int16 grid that ml-model.json
+stores, its rows scored with the rounded trees (so the scores are the
+shipped model's) and the model written in ml-model.json's form.
 
 Nodes are numbered in preorder, so a child always comes after its parent;
 each holds a feature bit and the child for the bit unset and set, and a
@@ -92,6 +92,7 @@ def main(job_dir):
     indptr = read(job['rows'], 'indptr.u32', np.uint32).astype(np.int64)
     indices = read(job['rows'], 'indices.u16', np.uint16).astype(np.int32)
     label = read(job['rows'], 'label.u8', np.uint8)
+    weight = read(job['rows'], 'weight.f32', np.float32).astype(np.float64)
     p = job['params']
     if p['buckets'] > MAX_BUCKETS:
         raise ValueError('more buckets than a node can name')
@@ -100,9 +101,9 @@ def main(job_dir):
     for i, s in enumerate(job['sets']):
         train = read(job_dir, 'set-%d.train.u32' % i, np.uint32).astype(np.int64)
         score = read(job_dir, 'set-%d.score.u32' % i, np.uint32).astype(np.int64)
-        y = label[train]
+        y, w = label[train], weight[train]
         pos = int(y.sum())
-        w = np.where(y == 1, len(y) / (2 * pos), len(y) / (2 * (len(y) - pos)))
+        w = np.where(y == 1, w * (len(y) / (2 * w[y == 1].sum())), w * (len(y) / (2 * w[y == 0].sum())))
         params = {
             'objective': 'binary', 'learning_rate': p['lr'], 'num_leaves': p['leaves'], 'min_data_in_leaf': p['min_leaf'],
             'feature_fraction': p['colsample'], 'bagging_fraction': p['subsample'], 'bagging_freq': 1, 'lambda_l2': p['l2'],

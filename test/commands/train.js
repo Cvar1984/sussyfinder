@@ -76,6 +76,19 @@ function trainRows(items) {
 const scoreRows = items => Uint32Array.from(items.flatMap(d => Array.from({ length: d.r1 - d.r0 }, (_, k) => d.r0 + k)));
 
 /**
+ * Training weights (d.weight, which layRows() gives each of a file's rows):
+ * benign files by their family's size in the pool (--benign-weight), shells
+ * by their cluster's (--shell-weight), and --augment's injected copies of a
+ * shell sharing its weight
+ */
+function weigh(pool) {
+    const by = (how, n) => (how === 'sqrt' ? 1 / Math.sqrt(n) : how === 'inverse' ? 1 / n : 1);
+    for (const list of groupBy(pool.filter(d => !d.label), d => d.family).values()) list.forEach(d => { d.weight = by(opts.benignWeight, list.length); });
+    for (const list of groupBy(pool.filter(d => d.label && !d.shell), d => d.group).values()) list.forEach(d => { d.weight = by(opts.shellWeight, list.length); });
+    pool.filter(d => d.shell).forEach(x => { x.weight = x.shell.weight / opts.augment; });
+}
+
+/**
  * One model per set ({ name, train, score, key }: items to train on, items to
  * score), seeded `seed`: keeps each scored item's row logits (the file's,
  * then its units') as d[key + 'Rows'] and resolves to the models in
@@ -132,7 +145,9 @@ function printReport(mal, ben, clusters, lockbox, bias, ctx) {
     console.log(`\n${opts.folds}-fold cross-validation, held-out scores: ${mal.length} unique shells in ${clusters} clusters, ` +
         `${ben.length} unique benign files in ${new Set(ben.map(d => d.family)).size} families (whole families held out; ` +
         `the lockbox's ${lockbox.filter(d => d.label).length} shells and ${lockbox.filter(d => !d.label).length} benign files left out)`);
-    console.log(`${buckets} buckets, ${opts.trees} trees of up to ${opts.leaves} leaves, learning rate ${opts.lr}, benign cap ${opts.cap}/corpus, ` +
+    console.log(`${buckets} buckets, ${opts.trees} trees of up to ${opts.leaves} leaves, learning rate ${opts.lr}, ` +
+        `benign ${opts.cap ? `cap ${opts.cap}/corpus` : 'uncapped'}, weights benign ${opts.benignWeight} / shells ${opts.shellWeight}` +
+        `${opts.augment ? `, ${opts.augment} injected copies per shell` : ''}, ` +
         `bias ${bias.toFixed(3)} (ml >= ${threshold} flags ${p1(opts.fp)}% of held-out benign files), ${((Date.now() - t0) / 1000).toFixed(0)}s\n`);
     line('rules only (anomaly)', d => d.ruleAnomaly);
     [0.5, 0.7, 0.8, 0.9, 0.95, 0.98].forEach(t => line(`ml >= ${t}${t === threshold ? ' (shipped)' : ''}`, d => d.cvScore >= t));
@@ -326,29 +341,34 @@ async function train() {
     log(`${new Set(mal.map(d => d.group)).size} shell clusters (Jaccard >= ${opts.similar}), ${new Set(ben.map(d => d.family)).size} benign families; ` +
         `the lockbox holds ${new Set(lockbox.filter(d => d.label).map(d => d.group)).size} clusters and the families ` +
         `${[...new Set(lockbox.filter(d => !d.label).map(d => d.family))].sort().join(', ')}`);
-    const injected = await ml.injectSamples(samples, ml.featureKey());
-    ruleScoreInjected(injected, ctx);
+    const injected = await ml.injectSamples(samples, ml.featureKey(), Math.max(1, opts.augment));
     injected.forEach(x => { x.label = 1; });
-    const devInjected = injected.filter(x => x.fold !== ml.LOCKBOX), boxInjected = injected.filter(x => x.fold === ml.LOCKBOX);
-    log(`${injected.length} PHP shells injected into a legitimate file of their own fold`);
+    // Each shell is tested in one host (copy 0); --augment's other copies only train
+    const tested = injected.filter(x => !x.copy);
+    ruleScoreInjected(tested, ctx);
+    const devInjected = tested.filter(x => x.fold !== ml.LOCKBOX), boxInjected = tested.filter(x => x.fold === ml.LOCKBOX);
+    log(`${tested.length} PHP shells injected into a legitimate file of their own fold` +
+        (injected.length > tested.length ? `, ${injected.length - tested.length} more copies in other files to train on` : ''));
 
-    // One model per fold (trained on the rest outside the lockbox), the final
-    // model on everything (written by --write, and scored on its own training
-    // files for the scorecard's capacity line), and with --lockbox one on
-    // everything outside the lockbox, scored on it. --augment: the injected
-    // copies also train the models that don't hold them out.
+    // One model per fold (trained on the rest outside the lockbox), with
+    // --write or --check the final model on everything (also scored on its
+    // own training files for the scorecard's capacity line), and with
+    // --lockbox one on everything outside the lockbox, scored on it.
+    // --augment: the injected copies also train the models that don't hold
+    // them out.
+    const pool = mal.concat(opts.augment ? injected : [], opts.cap ? ml.capPerCorpus(ben, opts.cap) : ben);
+    weigh(pool);
     const rows = ml.layRows(samples.concat(injected));
-    const pool = mal.concat(args.augment ? injected : [], ml.capPerCorpus(ben, opts.cap));
     const devPool = pool.filter(d => d.fold !== ml.LOCKBOX);
     const foldSets = Array.from({ length: opts.folds }, (_, f) => ({
         name: 'fold ' + (f + 1), train: devPool.filter(d => d.fold !== f), score: dev.concat(devInjected).filter(d => d.fold === f), key: 'cvLogit',
     }));
-    const sets = foldSets.concat([{ name: 'final', train: pool, score: pool, key: 'ownLogit' }],
-        args.lockbox ? [{ name: 'lockbox', train: devPool, score: lockbox.concat(boxInjected), key: 'cvLogit' }] : []);
+    const finalSet = args.write || args.check ? [{ name: 'final', train: pool, score: pool, key: 'ownLogit' }] : [];
+    const sets = foldSets.concat(finalSet, args.lockbox ? [{ name: 'lockbox', train: devPool, score: lockbox.concat(boxInjected), key: 'cvLogit' }] : []);
     log(`training ${sets.length} models on ${rows.count} rows (files and their units)`);
     const models = await trainSets(rows, sets, opts.seed, ctx);
     const bias = calibrate(models, sets, devBen, ctx);
-    const finalModel = models[opts.folds];
+    const finalModel = finalSet.length ? models[opts.folds] : null;
     samples.concat(injected).forEach(d => { if (typeof d.cvLogit === 'number') d.cvScore = ml.sigmoid(d.cvLogit); });
     printReport(devMal, devBen, clusters, lockbox, bias, ctx);
     printInjected(devInjected, ctx);
@@ -364,10 +384,10 @@ async function train() {
     const cv = metrics(dev, devInjected, ctx);
     const T = logit(constant(ctx, 'ML_THRESHOLD'));
     const own = list => p1(list.filter(d => d.ownLogit >= T).length / list.length);
-    printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, [
+    printScorecard('Scorecard (held out, lockbox left out):', cv, ctx, finalModel ? [
         `  on its own training files, ml >= ${constant(ctx, 'ML_THRESHOLD')}          shells ${own(pool.filter(d => d.label))}% (held out ${p1(cv.caught)}%)` +
         `   false positives ${own(pool.filter(d => !d.label))}% (held out ${p1(cv.fp)}%)`,
-    ]);
+    ] : []);
     if (args.lockbox) {
         printScorecard(`Lockbox (${lockbox.filter(d => d.label).length} shells, ${lockbox.filter(d => !d.label).length} benign files; ` +
             'scored by a model trained on everything else):', metrics(lockbox, boxInjected, ctx), ctx);
@@ -397,13 +417,13 @@ module.exports = {
     about: `
 Extracts features from every checked-out sample corpus (cached in
 test/corpora/.rows/, re-extracted when main.php's extractor changes), trains
-one model per cross-validation fold plus the final one with LightGBM
-(test/run setup --python installs it), sets their bias so that ML_THRESHOLD
-flags --fp of the held-out benign files, and prints held-out detection and
-false-positive rates: overall, at several ML thresholds, combined with the
-rules, and per benign family. A lockbox of shell clusters and benign
-families stays out of cross-validation; score it (--lockbox) only to check a
-finished recipe, never to tune one.
+one model per cross-validation fold with LightGBM (test/run setup --python
+installs it), plus the final one for --write and --check, sets their bias so
+that ML_THRESHOLD flags --fp of the held-out benign files, and prints
+held-out detection and false-positive rates: overall, at several ML
+thresholds, combined with the rules, and per benign family. A lockbox of
+shell clusters and benign families stays out of cross-validation; score it
+(--lockbox) only to check a finished recipe, never to tune one.
 
 Fetch the samples first: test/run setup --all (many GB).
 Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures() or
@@ -420,14 +440,16 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
         fp: { type: 'string', default: '0.01', help: 'share of held-out benign files ML_THRESHOLD flags (sets the model\'s bias)' },
         seed: { type: 'string', default: '1', help: 'random seed (row and bucket sampling)' },
         repeat: { type: 'string', default: '1', help: 'cross-validate this many times with other seeds and report the spread' },
-        cap: { type: 'string', default: '2000', help: 'benign training files per corpus' },
+        cap: { type: 'string', default: '2000', help: 'benign training files per corpus (0: all of them)' },
+        'benign-weight': { type: 'string', default: 'none', arg: 'how', help: 'weigh benign files by their family\'s size n: none, sqrt (1/sqrt(n)) or inverse (1/n)' },
+        'shell-weight': { type: 'string', default: 'none', arg: 'how', help: 'weigh shells by their cluster\'s size n, the same way' },
         similar: { type: 'string', default: '0.8', help: 'Jaccard at which shells are one cluster' },
         'by-family': { type: 'boolean', help: 'false positives per benign family' },
         list: { type: 'boolean', help: 'held-out misses and false positives' },
         check: { type: 'string', multiple: true, arg: 'dir', help: 'how many files in a trusted dir get flagged (repeatable)' },
         lockbox: { type: 'boolean', help: 'also score the lockbox, with a model trained on everything else (a finished recipe only)' },
         write: { type: 'boolean', help: 'train on everything and write ml-model.json' },
-        augment: { type: 'boolean', help: 'also train on the shells injected into legitimate files' },
+        augment: { type: 'string', default: '0', arg: 'n', help: 'also train on each shell injected into n legitimate files, together weighing as much as it' },
         dump: { type: 'string', arg: 'file', help: 'write every file\'s rule score and held-out ML score as JSON lines' },
     },
     examples: ['test/run train --by-family', 'test/run train --repeat 3', 'test/run train --lockbox', 'test/run train --write', 'test/run train --check /srv/www/myapp'],
@@ -437,9 +459,12 @@ ML_BUCKETS changes, so older installs refuse the new model.`,
             folds: parseInt(args.folds, 10), trees: parseInt(args.trees, 10), leaves: parseInt(args.leaves, 10), lr: parseFloat(args.lr),
             minLeaf: parseInt(args['min-leaf'], 10), colsample: parseFloat(args.colsample), subsample: parseFloat(args.subsample), l2: parseFloat(args.l2), fp: parseFloat(args.fp),
             seed: parseInt(args.seed, 10), repeat: parseInt(args.repeat, 10), cap: parseInt(args.cap, 10), similar: parseFloat(args.similar),
+            benignWeight: args['benign-weight'], shellWeight: args['shell-weight'], augment: parseInt(args.augment, 10),
         };
         if (!(opts.leaves >= 2 && opts.leaves <= 128)) { console.log('--leaves must be 2..128: a node names its children in two hex digits'); return 1; }
         if (!(opts.fp > 0 && opts.fp < 1)) { console.log('--fp must be a share between 0 and 1, such as 0.01'); return 1; }
+        if (![opts.benignWeight, opts.shellWeight].every(w => ['none', 'sqrt', 'inverse'].includes(w))) { console.log('--benign-weight and --shell-weight take none, sqrt or inverse'); return 1; }
+        if (!(opts.cap >= 0 && opts.augment >= 0)) { console.log('--cap and --augment take a count, 0 or more'); return 1; }
         buckets = phpConstant('ML_BUCKETS');
         featureVersion = phpConstant('ML_FEATURE_VERSION');
         t0 = Date.now();

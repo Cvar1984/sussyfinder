@@ -14,14 +14,23 @@ const JOB = path.join(PHP_JOBS, 'inject.php');
 const isHost = row => !!row.has_php && !row.is_htaccess && row.size >= 1024 && row.size <= 40 * 1024;
 
 /**
- * One host per shell, chosen by hashes so the same shell always lands in the
- * same file whatever order the lists come in. Each item has a stable `key`;
- * returns [{ shell, host }].
+ * Hosts for each shell, chosen by hashes so the same shell always lands in the
+ * same files whatever order the lists come in: `copies` of them, fewer where
+ * two hashes pick the same host, copy 0 being the host it gets with one copy.
+ * Each item has a stable `key`; returns [{ shell, host, copy }].
  */
-function pairUp(shells, hosts) {
-    const ordered = hosts.slice().sort((a, b) => (sha1(a.key) < sha1(b.key) ? -1 : 1));
+function pairUp(shells, hosts, copies = 1) {
+    const ordered = hosts.map(h => ({ h, s: sha1(h.key) })).sort((a, b) => (a.s < b.s ? -1 : 1)).map(x => x.h);
     if (!ordered.length) return [];
-    return shells.map(shell => ({ shell, host: ordered[parseInt(sha1('inject:' + shell.key).slice(0, 8), 16) % ordered.length] }));
+    const pairs = [];
+    for (const shell of shells) {
+        const picked = new Set();
+        for (let copy = 0; copy < copies; copy++) {
+            const i = parseInt(sha1((copy ? `inject-${copy}:` : 'inject:') + shell.key).slice(0, 8), 16) % ordered.length;
+            if (!picked.has(i)) { picked.add(i); pairs.push({ shell, host: ordered[i], copy }); }
+        }
+    }
+    return pairs;
 }
 
 /**

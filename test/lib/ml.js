@@ -202,20 +202,21 @@ function capPerCorpus(benign, cap) {
 // --- The injected-shell set ---
 
 /**
- * Each PHP shell inserted into a legitimate host file of its own fold, so
- * the model that holds the shell out never saw the host's project family
- * either, and the other models may train on it (--augment). The rows come
- * from test/php/inject.php, cached in the row cache. Resolves to
- * [{ shell, host, fold, row, bits }].
+ * Each PHP shell inserted into legitimate host files of its own fold, so
+ * the model that holds the shell out never saw the hosts' project families
+ * either, and the other models may train on them (--augment): `copies`
+ * hosts per shell, copy 0 being the one it is tested in. The rows come from
+ * test/php/inject.php, cached in the row cache. Resolves to
+ * [{ shell, host, fold, copy, row, bits }].
  */
-async function injectSamples(samples, key) {
+async function injectSamples(samples, key, copies = 1) {
     const asRow = d => ({ has_php: !d.foreign, is_htaccess: false, size: d.size });
     const hostsByFold = groupBy(samples.filter(d => !d.label && isHost(asRow(d))), d => d.fold);
     const pairs = [];
     for (const [fold, shells] of groupBy(samples.filter(d => d.label && !d.foreign), d => d.fold)) {
-        pairUp(shells.map(d => ({ key: d.md5, d })), (hostsByFold.get(fold) || []).map(d => ({ key: d.id, d }))).forEach(({ shell, host }) => {
+        pairUp(shells.map(d => ({ key: d.md5, d })), (hostsByFold.get(fold) || []).map(d => ({ key: d.id, d })), copies).forEach(({ shell, host, copy }) => {
             const id = shell.d.id + ' -> ' + host.d.id;
-            if (!/[\t\n]/.test(id)) pairs.push({ shellPath: shell.d.file, hostPath: host.d.file, id, shell: shell.d, host: host.d });
+            if (!/[\t\n]/.test(id)) pairs.push({ shellPath: shell.d.file, hostPath: host.d.file, id, shell: shell.d, host: host.d, copy });
         });
     }
     const cacheKey = sha1(key + fs.readFileSync(INJECT_PHP, 'utf8') + pairs.map(p => p.id).join('\n')).slice(0, 12);
@@ -237,7 +238,7 @@ async function injectSamples(samples, key) {
     const byId = new Map(readRows(cache).filter(r => r.ml_features).map(r => [r.path, r]));
     return pairs.filter(p => byId.has(p.id)).map(p => {
         const row = byId.get(p.id);
-        return { shell: p.shell, host: p.host, fold: p.shell.fold, row, bits: decodeBits(row.ml_features), unitBits: (row.ml_units || []).map(decodeBits) };
+        return { shell: p.shell, host: p.host, fold: p.shell.fold, copy: p.copy, row, bits: decodeBits(row.ml_features), unitBits: (row.ml_units || []).map(decodeBits) };
     });
 }
 
@@ -255,7 +256,8 @@ const trainerAvailable = () => spawnSync(python(), ['-I', '-c', 'import lightgbm
  * Every feature row the trees see, as one sparse binary matrix: each item's
  * whole file, followed by its units. Items are samples or injected files;
  * each gets its rows [r0, r1), r0 being the whole file. A file row carries
- * the item's label, a unit row label 0 (benign units train as negatives).
+ * the item's label, a unit row label 0 (benign units train as negatives);
+ * every row carries its item's training weight (d.weight, 1 unless set).
  */
 function layRows(items) {
     let n = 0, nnz = 0;
@@ -265,12 +267,17 @@ function layRows(items) {
         d.r1 = n;
         nnz += d.bits.length + (d.unitBits || []).reduce((a, u) => a + u.length, 0);
     }
-    const indptr = new Uint32Array(n + 1), indices = new Uint16Array(nnz), label = new Uint8Array(n);
+    const indptr = new Uint32Array(n + 1), indices = new Uint16Array(nnz), label = new Uint8Array(n), weight = new Float32Array(n);
     let r = 0, o = 0;
     const put = bits => { indptr[r++] = o; indices.set(bits, o); o += bits.length; };
-    for (const d of items) { label[d.r0] = d.label; put(d.bits); (d.unitBits || []).forEach(put); }
+    for (const d of items) {
+        label[d.r0] = d.label;
+        weight.fill(d.weight === undefined ? 1 : d.weight, d.r0, d.r1);
+        put(d.bits);
+        (d.unitBits || []).forEach(put);
+    }
     indptr[n] = o;
-    return { count: n, indptr, indices, label };
+    return { count: n, indptr, indices, label, weight };
 }
 
 const writeArray = (file, a) => fs.writeFileSync(file, Buffer.from(a.buffer, a.byteOffset, a.byteLength));
@@ -288,6 +295,7 @@ async function trainTrees(rows, sets, params, { threads = os.cpus().length, log 
         writeArray(path.join(rows.dir, 'indptr.u32'), rows.indptr);
         writeArray(path.join(rows.dir, 'indices.u16'), rows.indices);
         writeArray(path.join(rows.dir, 'label.u8'), rows.label);
+        writeArray(path.join(rows.dir, 'weight.f32'), rows.weight);
     }
     const job = fs.mkdtempSync(path.join(rows.dir, 'job-'));
     sets.forEach((s, i) => {
