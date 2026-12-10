@@ -110,7 +110,7 @@ $$
 
 ### ML score
 
-`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, the shape of string literals, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a set of gradient-boosted decision trees over the set bits. Each tree tests one bit per node on its way from the root to a leaf, and the leaves a file reaches add up, with the model's bias $b$, to its logit $\ell$, which a sigmoid turns into the score $P$:
+`mlFeatures()` turns a file's tokens into short strings (token-type bigrams, called function and variable names, functions called three times or more, the shape of string literals, the code shapes the rules look for, bucketed line length, token count and entropy) and hashes each into one of `ML_BUCKETS` buckets. The model is a set of gradient-boosted decision trees over the set bits. Each tree tests one bit per node on its way from the root to a leaf, and the leaves a file reaches add up, with the model's bias $b$, to its logit $\ell$, which a sigmoid turns into the score $P$:
 
 $$
 \ell = b + \sum_t v_t(\mathrm{bits}), \qquad P = \sigma(\ell) = \frac{1}{1 + e^{-\ell}}
@@ -124,14 +124,14 @@ $$
 P = \max\left(P_{\mathrm{file}},\ \max_u \left\lbrace P_u : P_u \ge \tau \right\rbrace\right)
 $$
 
-$P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$). From there they follow the logit, $\lambda$ (`ML_LOGIT_POINTS`) per unit: near 1, $P$ hardly moves, while $\ell$ still tells a sure file from a surer one.
+$P$ becomes threat points, rising from nothing at `ML_FLOOR` ($p_0$) through the anomaly bar $A$ (`ANOMALY_SCORE`) at `ML_THRESHOLD` ($p_1$) to the critical bar $C$ (`CRITICAL_SCORE`) at `ML_CRITICAL` ($p_2$). From there they follow the logit, $\lambda$ (`ML_LOGIT_POINTS`) per unit: near 1, $P$ hardly moves, while $\ell$ still tells a sure file from a surer one. They stop at $M$ (`ML_POINTS_MAX`), short of the 100 a blacklist or MHR match gets.
 
 $$
 \mathrm{points}(P) = \left\lbrace \begin{array}{ll}
 0 & P \le p_0 \\
 A \displaystyle\frac{P - p_0}{p_1 - p_0} & p_0 < P < p_1 \\
 A + (C - A) \displaystyle\frac{P - p_1}{p_2 - p_1} & p_1 \le P < p_2 \\
-C + \lambda \left(\ell - \ln \displaystyle\frac{p_2}{1 - p_2}\right) & P \ge p_2
+\min\left(M,\ C + \lambda \left(\ell - \ln \displaystyle\frac{p_2}{1 - p_2}\right)\right) & P \ge p_2
 \end{array} \right.
 $$
 

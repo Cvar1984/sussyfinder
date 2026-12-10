@@ -470,11 +470,12 @@ shell clusters and benign families stays out of cross-validation; score it
 (--lockbox) only to check a finished recipe, never to tune one.
 
 Fetch the samples first: test/run setup --all (many GB).
-Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures() or
-ML_BUCKETS changes, so older installs refuse the new model.`,
+Bump ML_FEATURE_VERSION in main.php before --write whenever mlFeatures(),
+findTokenSignals(), the needle table or ML_BUCKETS changes, so older installs
+refuse the new model.`,
     options: {
         folds: { type: 'string', default: '5', help: 'cross-validation folds' },
-        trees: { type: 'string', default: '400', help: 'boosting rounds (trees per model)' },
+        trees: { type: 'string', default: '1400', help: 'boosting rounds (trees per model)' },
         leaves: { type: 'string', default: '31', help: 'leaves per tree, at most 128' },
         lr: { type: 'string', default: '0.05', help: 'learning rate (shrinkage per tree)' },
         'min-leaf': { type: 'string', default: '20', help: 'training rows a leaf needs' },

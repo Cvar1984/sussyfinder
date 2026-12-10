@@ -57,7 +57,7 @@ function settingDefault($name, $value)
 settingDefault('_WHITELIST_', true);    // skip files whose MD5 is on the known-good list
 settingDefault('_BLACKLIST_', true);    // delete files whose MD5 is on the known-bad list
 settingDefault('_MHR_', true);          // Team Cymru Malware Hash Registry lookups
-settingDefault('_ML_', true);           // ML second opinion; false skips its feature extraction (~40% less analysis time)
+settingDefault('_ML_', true);           // ML second opinion; false skips its feature extraction and scoring (~60% less scan time)
 settingDefault('_MHR_USER_', '');       // MHR account; the page can also send one
 settingDefault('_MHR_PASS_', '');
 
@@ -84,11 +84,13 @@ settingDefault('MHR_BATCH', 1000);           // hashes per MHR request (the API'
 settingDefault('LONG_LINE_BYTES', 5000);     // a longer line is @long_line
 settingDefault('HALT_PAYLOAD_BYTES', 1024);  // more data after __halt_compiler() is @halt_payload
 
-// Hashed feature space for the ML model (a power of two; the model's weight count must match)
-define('ML_BUCKETS', 2048);
-// Bump whenever mlFeatures() changes what it emits: a model trained on other
-// features is refused (ml-model.json carries the version it was trained on)
-define('ML_FEATURE_VERSION', 2);
+// Hashed feature space for the ML model (a power of two, at most 4096 since a
+// model node names its bit in three hex digits; the model's must match)
+define('ML_BUCKETS', 4096);
+// Bump whenever mlFeatures() changes what it emits, findTokenSignals() and the
+// needle table included: a model trained on other features is refused
+// (ml-model.json carries the version it was trained on)
+define('ML_FEATURE_VERSION', 3);
 // Per-unit scoring (mlFeatureUnits()): score each top-level function/class on
 // its own so a shell injected into a big legitimate file isn't diluted away.
 // Cap the units a file yields, and the smallest slice worth its own unit. A
@@ -1002,6 +1004,37 @@ function indexedBase($sig, $close)
  */
 function findStructuralSignals($code, $content, $tokenNeedles, $maxLine)
 {
+    // Code up to __halt_compiler(); what follows it is data
+    $found = findTokenSignals($code['sig'], $code['code'], $tokenNeedles);
+
+    // ASP/JSP/CGI shell code in a file named like PHP (no PHP in it at all):
+    // nothing for the PHP checks to see
+    if (!hasPhpCode($content) && hasForeignServerCode($content)) {
+        $found['@foreign_code'] = true;
+    }
+    // Packed payloads tend to sit on one huge line
+    if ($maxLine > LONG_LINE_BYTES) {
+        $found['@long_line'] = true;
+    }
+    if ($code['haltBytes'] > HALT_PAYLOAD_BYTES) {
+        $found['@halt_payload'] = true;
+    }
+
+    return array_keys($found);
+}
+
+/**
+ * The code shapes findStructuralSignals() sees in the first $n tokens of
+ * $sig. The ML features hold them too (mlFeatureSet()), so changing them, or
+ * the needle table, changes the features: bump ML_FEATURE_VERSION.
+ *
+ * @param array $sig          codeTokens() 'sig', or a slice of it
+ * @param int   $n            how many of its tokens are code
+ * @param array $tokenNeedles needle => weight
+ * @return array signal => true
+ */
+function findTokenSignals($sig, $n, $tokenNeedles)
+{
     $needleSet = array_change_key_case($tokenNeedles, CASE_LOWER);
     $inputVars = array('$_get' => 1, '$_post' => 1, '$_request' => 1, '$_cookie' => 1, '$_server' => 1, '$_files' => 1);
     // Only names almost never passed as a plain string in legitimate code;
@@ -1014,9 +1047,6 @@ function findStructuralSignals($code, $content, $tokenNeedles, $maxLine)
     // $_SERVER (DOCUMENT_ROOT, SCRIPT_NAME) is a routine, benign include base; the request vars aren't
     $requestVars = array('$_get' => 1, '$_post' => 1, '$_request' => 1, '$_cookie' => 1);
 
-    // Code up to __halt_compiler(); what follows it is data
-    $sig = $code['sig'];
-    $n = $code['code'];
     $found = array();
     for ($i = 0; $i < $n; $i++) {
         $id = $sig[$i][0];
@@ -1136,26 +1166,14 @@ function findStructuralSignals($code, $content, $tokenNeedles, $maxLine)
 
     }
 
-    // ASP/JSP/CGI shell code in a file named like PHP (no PHP in it at all):
-    // nothing for the PHP checks above to see
-    if (!hasPhpCode($content) && hasForeignServerCode($content)) {
-        $found['@foreign_code'] = true;
-    }
-    // Packed payloads tend to sit on one huge line
-    if ($maxLine > LONG_LINE_BYTES) {
-        $found['@long_line'] = true;
-    }
-    if ($code['haltBytes'] > HALT_PAYLOAD_BYTES) {
-        $found['@halt_payload'] = true;
-    }
-
-    return array_keys($found);
+    return $found;
 }
 
 /**
  * Binary feature vector for the client-side ML model, as a hex bitmap of
  * ML_BUCKETS bits. Each feature is a short string (a token-type bigram, a
- * called function's name, a variable's name, a string literal's shape, a
+ * called function's name, a function called three times or more, a
+ * variable's name, a string literal's shape, a code shape the rules see, a
  * bucketed file statistic) hashed into a bucket with crc32. "& mask" keeps
  * the low bits the same on 32- and 64-bit PHP.
  *
@@ -1186,6 +1204,7 @@ function mlFeatureSet($sig, $maxLine, $entropy)
     $member[T_NEW] = true;
 
     $set = array();
+    $calls = array();
     $prev = 'START';
     $n = count($sig);
     for ($i = 0; $i < $n; $i++) {
@@ -1208,7 +1227,9 @@ function mlFeatureSet($sig, $maxLine, $entropy)
             if ($id == T_VARIABLE) {
                 $set['v:' . strtolower($text)] = 1;
             } elseif (!isset($member[$before]) && ($isCall || $id == T_EVAL)) {
-                $set['c:' . ltrim(strtolower($text), '\\')] = 1;
+                $name = ltrim(strtolower($text), '\\');
+                $set['c:' . $name] = 1;
+                $calls[$name] = isset($calls[$name]) ? $calls[$name] + 1 : 1;
             }
         } elseif ($id == T_CONSTANT_ENCAPSED_STRING) {
             $len = strlen($text) - 2;
@@ -1220,6 +1241,16 @@ function mlFeatureSet($sig, $maxLine, $entropy)
                 $set['s:esc'] = 1;
             }
         }
+    }
+
+    // A call made three times or more: packers repeat chr(), decoders and eval
+    foreach ($calls as $name => $count) {
+        if ($count >= 3) {
+            $set['n:' . $name] = 1;
+        }
+    }
+    foreach (findTokenSignals($sig, $n, $GLOBALS['tokenNeedles']) as $signal => $on) {
+        $set['r:' . $signal] = 1;
     }
 
     // Bit lengths, i.e. log2 buckets, in integer math so no PHP build rounds differently
@@ -2837,8 +2868,9 @@ if (isset($_POST['ajax_action'])) {
             // The ML score adds threat points: none at or below ML_FLOOR, rising
             // linearly to ANOMALY_SCORE (the anomaly / HIGH RISK bar) at
             // ML_THRESHOLD, then to CRITICAL_SCORE at ML_CRITICAL and on along
-            // the logit (ML_LOGIT_POINTS). Lower adds false positives, higher
-            // loses catches (test/run train reports the sweep on held-out scores)
+            // the logit (ML_LOGIT_POINTS) up to ML_POINTS_MAX. Lower adds false
+            // positives, higher loses catches (test/run train reports the sweep
+            // on held-out scores)
             const ML_FLOOR = 0.4;
             // ML score at which the model alone makes a file critical. The rule
             // score grows with file size (one weight per matched needle), so a
@@ -2854,10 +2886,12 @@ if (isset($_POST['ajax_action'])) {
             // about 37 round to exactly 1), so points on the probability would
             // leave their order to the rule score, which grows with file size.
             // The logit keeps telling them apart. Changes the order of critical
-            // files only (test/run train sweeps it). Kept low enough that the
-            // model alone never lifts a file to the 100 a blacklist or MHR hit
-            // gets.
-            const ML_LOGIT_POINTS = 4;
+            // files only (test/run train sweeps it).
+            const ML_LOGIT_POINTS = 6;
+            // The most points the model alone gives: short of the 100 a
+            // blacklist or MHR hit gets, however large a retrained model's
+            // logits grow
+            const ML_POINTS_MAX = 99;
             // Above CRITICAL_SCORE the rule score counts only logarithmically
             // (rulePoints()), so a big framework file, which collects a weight
             // for every needle it matches, can't outrank a shell the model is sure
@@ -2899,7 +2933,7 @@ if (isset($_POST['ajax_action'])) {
                 let pts;
                 if (ml < ML_THRESHOLD) pts = ANOMALY_SCORE * (ml - floor) / (ML_THRESHOLD - floor);
                 else if (z < ML_CRITICAL_LOGIT) pts = ANOMALY_SCORE + (CRITICAL_SCORE - ANOMALY_SCORE) * (ml - ML_THRESHOLD) / (ML_CRITICAL - ML_THRESHOLD);
-                else pts = CRITICAL_SCORE + perLogit * (z - ML_CRITICAL_LOGIT);
+                else pts = Math.min(ML_POINTS_MAX, CRITICAL_SCORE + perLogit * (z - ML_CRITICAL_LOGIT));
                 return Math.round(pts * 100) / 100;
             }
             // Hex digit -> value by char code: parseInt() per digit was 36x slower

@@ -59,7 +59,8 @@ function jsTests() {
         }
         return { features: 2, buckets: 2048, trees, bias: 0.37, scale: 0.0003, shape: shape.join(''), nodes: nodes.join(''), leaves: leaves.map(q => q.toString(16).padStart(4, '0')).join('') };
     };
-    const hexOf = seed => { let h = ''; for (let i = 0; i < 512; i++) h += ((i * 7 + seed * 13 + (i * seed) % 5) % 16).toString(16); return h; };
+    // A bitmap of `digits` hex digits (the fake model's 2048 bits unless told)
+    const hexOf = (seed, digits = 512) => { let h = ''; for (let i = 0; i < digits; i++) h += ((i * 7 + seed * 13 + (i * seed) % 5) % 16).toString(16); return h; };
 
     test("tree model: trainer's logits equal main.php's mlLogit()", () => {
         const ctx = loadScoring({ weights: {} });
@@ -83,7 +84,10 @@ function jsTests() {
         for (let t = 0; t < file.trees; t++) leaves += parseInt(file.shape.substr(t * 2, 2), 16);
         assert(file.shape.length === 2 * file.trees && file.leaves.length === 4 * leaves && file.nodes.length === 7 * (leaves - file.trees), 'sizes');
         const ctx = loadScoring({ weights: {} }), lg = ml.logits(file);
-        for (let t = 0; t < 20; t++) assert(lg(ml.decodeBits(hexOf(t))) === ctx.mlLogit(hexOf(t), file), 'sample ' + t);
+        for (let t = 0; t < 20; t++) {
+            const hex = hexOf(t, file.buckets / 4), a = lg(ml.decodeBits(hex)), b = ctx.mlLogit(hex, file);
+            assert(a === b, `sample ${t}: ${a} vs ${b}`);
+        }
     });
 
     test('LightGBM round trip: learns what one bucket can\'t (XOR), the written trees score as LightGBM did, and its first trees as a shorter run', async () => {
@@ -252,7 +256,7 @@ function jsTests() {
 
     test('scoring block constants', () => {
         const ctx = loadScoring({ weights: {} });
-        ['Z_THRESHOLD', 'ANOMALY_SCORE', 'CRITICAL_SCORE', 'ML_THRESHOLD', 'ML_FLOOR', 'ML_CRITICAL', 'ML_LOGIT_POINTS'].forEach(n => assert(typeof constant(ctx, n) === 'number', n));
+        ['Z_THRESHOLD', 'ANOMALY_SCORE', 'CRITICAL_SCORE', 'ML_THRESHOLD', 'ML_FLOOR', 'ML_CRITICAL', 'ML_LOGIT_POINTS', 'ML_POINTS_MAX'].forEach(n => assert(typeof constant(ctx, n) === 'number', n));
     });
     const logit = p => Math.log(p / (1 - p));
     test('ML points: 0 at the floor, the anomaly bar at ML_THRESHOLD, critical at ML_CRITICAL, rising', () => {
@@ -267,10 +271,13 @@ function jsTests() {
         const ctx = loadScoring({ weights: {} });
         const k = constant(ctx, 'ML_LOGIT_POINTS'), zc = logit(constant(ctx, 'ML_CRITICAL'));
         assert(k > 0, 'ML_LOGIT_POINTS must be positive');
-        for (const z of [zc + 0.5, 10, 20, 40, 80]) assert(Math.abs(ctx.mlPoints(z + 1) - ctx.mlPoints(z) - k) < 0.011, `slope at logit ${z}`);
+        const max = constant(ctx, 'ML_POINTS_MAX'), top = zc + (max - constant(ctx, 'CRITICAL_SCORE')) / k;
+        for (const z of [zc + 0.5, (zc + top) / 2, top - 1.5]) assert(Math.abs(ctx.mlPoints(z + 1) - ctx.mlPoints(z) - k) < 0.011, `slope at logit ${z}`);
+        // capped short of a blacklist or MHR hit, however large the logit
+        assert(max < 100 && ctx.mlPoints(top + 1) === max && ctx.mlPoints(1e6) === max, 'cap');
         // continuous at the switch, and still ordering logits whose 0..1 scores are both exactly 1
         assert(Math.abs(ctx.mlPoints(zc - 1e-9) - ctx.mlPoints(zc + 1e-9)) < 0.011, 'jump at ML_CRITICAL');
-        assert(ctx.mlProbability(40) === ctx.mlProbability(50) && ctx.mlPoints(50) > ctx.mlPoints(40), 'ties at a score of 1');
+        assert(ctx.mlProbability(40) === ctx.mlProbability(50) && ctx.mlPoints(50, undefined, 1) > ctx.mlPoints(40, undefined, 1), 'ties at a score of 1');
         // a sweep's other slope, and the floor argument still applies
         assert(ctx.mlPoints(20, undefined, 0) === constant(ctx, 'CRITICAL_SCORE') && ctx.mlPoints(logit(0.45), 0.5) === 0, 'arguments');
     });
