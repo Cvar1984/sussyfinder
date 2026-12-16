@@ -19,6 +19,7 @@ test/run all              # unit tests, benchmark and browser test: run before a
 | `test/run perf` | Scan time and browser memory through the real page, on a copy of benign releases | php, Chrome or Chromium, checked-out corpora |
 | `test/run train` | Trains and cross-validates the ML model; `--write` updates `ml-model.json` | php, every sample (`setup --all`), LightGBM (`setup --python`) |
 | `test/run whitelist` | Adds the release files the scanner comes near flagging to `whitelist.txt` (never one that is blacklisted or in a shell corpus); `--write` saves it | php, every sample (`setup --all`) |
+| `test/run viz` | Builds `docs/tree-model/data.json`, the data behind the tree model page: the feature strings in each bucket, per-bucket rates and push, and example bitmaps; `--write` saves it | php, checked-out corpora |
 | `test/run all` | `unit`, `bench` and `ui` (with `--matrix`, `matrix` too), with a summary | as above |
 
 Every command exits non-zero on failure and rejects unknown options. Temporary files go to the system temp directory and are removed when the command ends, including on Ctrl+C.
@@ -31,7 +32,7 @@ test/
 ├── README.md           this index
 ├── commands/           one file per command; each declares its name, help, options and run()
 │   ├── index.js        the command list, in the order test/run shows it
-│   ├── setup.js  unit.js  bench.js  matrix.js  ui.js  perf.js  train.js  whitelist.js  all.js
+│   ├── setup.js  unit.js  bench.js  matrix.js  ui.js  perf.js  train.js  whitelist.js  viz.js  all.js
 ├── lib/                what the commands share; no command-line handling
 │   ├── cli.js          parses test/run's arguments, prints help, cleans up
 │   ├── paths.js        where everything is
@@ -50,6 +51,7 @@ test/
 ├── requirements.txt    the Python packages train needs, pinned (setup --python puts them in .venv/)
 ├── php/                PHP-side jobs that main.php is included into (PHP 4.3-safe)
 │   ├── extract.php     feature rows for every file in some directories
+│   ├── features.php    feature strings per label, for viz
 │   └── selfcheck.php   detector snippets, listing fixture, model files
 ├── corpora/            sample submodules (not in a normal clone; see setup)
 │   ├── positive/       webshell collections: label "shell"

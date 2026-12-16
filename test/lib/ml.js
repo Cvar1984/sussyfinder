@@ -410,5 +410,5 @@ function unitLogits(model, floor) {
 
 module.exports = {
     CACHE_DIR, LOCKBOX, featureKey, extractTo, extractCorpus, decodeBits, buildSamples, injectSamples, assignGroups, assignFolds, capPerCorpus,
-    layRows, trainerAvailable, trainTrees, unitMax, calibrate, sigmoid, logits, unitLogits,
+    layRows, trainerAvailable, trainTrees, unitMax, calibrate, sigmoid, trees, logits, unitLogits,
 };

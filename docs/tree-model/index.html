@@ -186,7 +186,7 @@ footer { padding: 40px 0 56px; color: var(--text-3); font-size: 13px; }
 <main id="app"><div class="wrap loading">Loading the model…</div></main>
 
 <footer><div class="wrap">
-  Built from <code>ml-model.json</code> (features v3) and the scan cache of the training corpora. Bucket names come from tokenizing the corpus files with <code>main.php</code>'s own feature code; a bucket can hold many strings because the 4,096 slots are hashed.
+  The trees come from <code>ml-model.json</code>; <code>data.json</code> beside this page is built from the training corpora by <code>test/run viz --write</code>. Bucket names come from tokenizing the corpus files with <code>main.php</code>'s own feature code; a bucket can hold many strings because the 4,096 slots are hashed.
 </div></footer>
 
 <div class="tip" id="tip" role="tooltip"></div>
@@ -327,6 +327,11 @@ footer { padding: 40px 0 56px; color: var(--text-3); font-size: 13px; }
     sec('forest', 'Shape of the forest', 'How deep the trees grow, how big their votes are, and where the training files land.', forest()),
   );
   select(0);
+  if (data.stats.bias !== model.bias || data.stats.trees !== T || data.stats.buckets !== model.buckets) {
+    app.prepend(h('div', { class: 'wrap' }, h('p', { class: 'card', style: 'margin:24px 0 0' },
+      'data.json was built for another model than ml-model.json, so the bucket names and statistics are out of date. Rebuild it with ',
+      h('code', null, 'test/run viz --write'), '.')));
+  }
 
   function sec(id, title, lede, ...body) {
     return h('section', { id }, h('div', { class: 'wrap' }, h('h2', null, title), h('p', { class: 'lede' }, lede), ...body));
