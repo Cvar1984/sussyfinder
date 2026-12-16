@@ -1,0 +1,859 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SussyFinder tree model</title>
+<meta name="description" content="How SussyFinder's 1,400 gradient-boosted trees turn a PHP file's feature bitmap into a webshell score.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f5f7f4;
+  --line: #e3e7e1;
+  --grid: #eceeea;
+  --text: #191919;
+  --text-2: #5c645f;
+  --text-3: #808782;
+  --hero: #00463c;
+  --hero-text: #ffffff;
+  --hero-2: #e6f5c8;
+  --accent: #ff6f59;
+  --shell: #f47230;
+  --benign: #257de0;
+  --neutral: #b9bfbb;
+  --neutral-2: #d6dad7;
+  --mid: #efefef;
+  --cell-off: #eef0ed;
+  --cell-used: #d5dad6;
+  --focus: #00463c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #101312;
+    --surface: #191919;
+    --surface-2: #1f2321;
+    --line: #2c312e;
+    --grid: #262a28;
+    --text: #efefef;
+    --text-2: #a7aea9;
+    --text-3: #858c87;
+    --hero: #00382f;
+    --hero-text: #ffffff;
+    --hero-2: #e6f5c8;
+    --accent: #ff7f6b;
+    --shell: #e76624;
+    --benign: #338ced;
+    --neutral: #5d6460;
+    --neutral-2: #3d4340;
+    --mid: #383838;
+    --cell-off: #202422;
+    --cell-used: #3a403c;
+    --focus: #e6f5c8;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #101312;
+  --surface: #191919;
+  --surface-2: #1f2321;
+  --line: #2c312e;
+  --grid: #262a28;
+  --text: #efefef;
+  --text-2: #a7aea9;
+  --text-3: #858c87;
+  --hero: #00382f;
+  --hero-text: #ffffff;
+  --hero-2: #e6f5c8;
+  --accent: #ff7f6b;
+  --shell: #e76624;
+  --benign: #338ced;
+  --neutral: #5d6460;
+  --neutral-2: #3d4340;
+  --mid: #383838;
+  --cell-off: #202422;
+  --cell-used: #3a403c;
+  --focus: #e6f5c8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page);
+  color: var(--text);
+  font: 400 15px/1.55 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3 { font-family: "Inter Tight", Inter, system-ui, sans-serif; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+header.hero { background: var(--hero); color: var(--hero-text); padding: 48px 0 40px; }
+.hero .kicker { color: var(--hero-2); font-weight: 600; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+.hero h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; margin: 10px 0 14px; }
+.hero p { max-width: 640px; margin: 0; color: #d9e8e3; font-size: 17px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; margin-top: 32px; background: rgba(230,245,200,0.18); border-radius: 12px; overflow: hidden; }
+.stat { background: var(--hero); padding: 14px 16px; }
+.stat b { display: block; font: 700 28px/1.1 "Inter Tight", Inter, sans-serif; color: var(--hero-2); font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: #cfe0da; }
+section { padding: 44px 0 8px; }
+section > .wrap > h2 { font-size: 26px; }
+.lede { color: var(--text-2); max-width: 720px; margin: 8px 0 20px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.card + .card { margin-top: 16px; }
+.grid2 > .card, .grid3 > .card { margin-top: 0; }
+.card h3 { font-size: 17px; margin-bottom: 4px; }
+.card .sub { color: var(--text-2); font-size: 13.5px; margin: 0 0 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+button, input, select { font: inherit; color: inherit; }
+.chip {
+  border: 1px solid var(--line); background: var(--surface-2); border-radius: 999px;
+  padding: 6px 12px; font-size: 13.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+}
+.chip:hover { border-color: var(--text-3); }
+.chip[aria-pressed="true"] { background: var(--text); color: var(--page); border-color: var(--text); }
+.chip:focus-visible, .btn:focus-visible, input:focus-visible, th button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
+.btn:hover { border-color: var(--text-3); }
+input[type="number"], input[type="search"] { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+input[type="number"] { width: 90px; }
+input[type="search"] { width: min(320px, 100%); }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.axis text, .lbl { fill: var(--text-3); font-size: 11.5px; font-family: Inter, system-ui, sans-serif; }
+.axis line, .axis path { stroke: var(--grid); }
+.tip {
+  position: absolute; pointer-events: none; z-index: 5; min-width: 140px; max-width: 300px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 10px; font-size: 12.5px; box-shadow: 0 6px 24px rgba(0,0,0,0.14); display: none;
+}
+.tip .t { color: var(--text-2); font-size: 12px; margin-bottom: 4px; }
+.tip .r { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tip .r i { width: 12px; height: 2px; border-radius: 1px; display: inline-block; flex: none; }
+.tip .r b { font-variant-numeric: tabular-nums; }
+.tip .r span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 820px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-top: 14px; }
+.kv div { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+.kv b { display: block; font: 700 22px/1.15 "Inter Tight", Inter, sans-serif; font-variant-numeric: tabular-nums; }
+.kv span { font-size: 12.5px; color: var(--text-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--text-2); margin: 6px 0 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend i.ln { height: 2px; border-radius: 1px; width: 14px; }
+.pipeline { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; counter-reset: step; }
+.pipeline > div { background: var(--surface-2); border-radius: 12px; padding: 14px; position: relative; }
+.pipeline > div::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hero); color: var(--hero-2); font: 700 12px Inter, sans-serif; margin-bottom: 8px; }
+.pipeline h3 { font-size: 15px; margin-bottom: 4px; }
+.pipeline p { margin: 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 900px) { .pipeline { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .pipeline { grid-template-columns: 1fr; } }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+th button { background: none; border: 0; padding: 0; cursor: pointer; font-weight: 600; color: inherit; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feat { display: inline-block; background: var(--surface-2); border-radius: 5px; padding: 1px 6px; margin: 1px 4px 1px 0; max-width: 100%; overflow-wrap: anywhere; }
+.feat small { color: var(--text-3); }
+.walk li { padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.walk { list-style: none; padding: 0; margin: 0; max-height: 420px; overflow: auto; }
+.walk .dir { font-weight: 600; }
+.movers { display: flex; flex-wrap: wrap; gap: 6px; }
+.note { font-size: 12.5px; color: var(--text-3); margin-top: 10px; }
+details summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-top: 10px; }
+footer { padding: 40px 0 56px; color: var(--text-3); font-size: 13px; }
+.loading { padding: 40px 0; color: var(--text-2); }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">SussyFinder · ML scoring</div>
+    <h1>The tree model</h1>
+    <p>Every PHP file is reduced to 4,096 yes/no bits. Then 1,400 small decision trees each look at a handful of those bits and add a small vote. The sum is a log-odds that the file is a webshell.</p>
+    <div class="stats" id="heroStats"></div>
+  </div>
+</header>
+
+<main id="app"><div class="wrap loading">Loading the model…</div></main>
+
+<footer><div class="wrap">
+  Built from <code>ml-model.json</code> (features v3) and the scan cache of the training corpora. Bucket names come from tokenizing the corpus files with <code>main.php</code>'s own feature code; a bucket can hold many strings because the 4,096 slots are hashed.
+</div></footer>
+
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+(async function () {
+  'use strict';
+  const app = document.getElementById('app');
+  let model, data;
+  try {
+    [model, data] = await Promise.all([
+      fetch('../../ml-model.json').then(r => r.json()),
+      fetch('data.json').then(r => r.json()),
+    ]);
+  } catch (e) {
+    app.firstChild.textContent = 'Could not load the model files.';
+    return;
+  }
+
+  // ---------- helpers ----------
+  const NS = 'http://www.w3.org/2000/svg';
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    if (attrs) for (const k in attrs) {
+      if (k === 'class') el.className = attrs[k];
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), attrs[k]);
+      else if (attrs[k] !== null && attrs[k] !== undefined) el.setAttribute(k, attrs[k]);
+    }
+    for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    return el;
+  }
+  function s(tag, attrs, ...kids) {
+    const el = document.createElementNS(NS, tag);
+    if (attrs) for (const k in attrs) if (attrs[k] !== null && attrs[k] !== undefined) el.setAttribute(k, attrs[k]);
+    for (const c of kids.flat()) if (c !== null && c !== undefined) el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    return el;
+  }
+  const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const fmt = (x, d = 2) => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(d);
+  const num = x => x.toLocaleString('en-US');
+  const pct = x => (x * 100 < 1 && x > 0 ? (x * 100).toFixed(1) : Math.round(x * 100)) + '%';
+  const logit = p => Math.log(p / (1 - p));
+  const sigmoid = z => 1 / (1 + Math.exp(-z));
+
+  const tip = document.getElementById('tip');
+  function showTip(container, x, y, nodes) {
+    tip.replaceChildren(...nodes);
+    tip.style.display = 'block';
+    const box = container.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = box.left + window.scrollX + x + 14;
+    if (left + tw > window.scrollX + document.documentElement.clientWidth - 8) left = box.left + window.scrollX + x - tw - 14;
+    left = Math.max(window.scrollX + 8, left);
+    let top = box.top + window.scrollY + y - th - 10;
+    if (top < window.scrollY + 8) top = box.top + window.scrollY + y + 16;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function hideTip() { tip.style.display = 'none'; }
+  const tipTitle = t => h('div', { class: 't' }, t);
+  const tipRow = (color, value, label) => h('div', { class: 'r' }, h('i', { style: 'background:' + color }), h('b', null, value), label ? h('span', null, label) : null);
+
+  // ---------- scoring constants (main.php) ----------
+  const ANOMALY_SCORE = 8, CRITICAL_SCORE = 15, ML_FLOOR = 0.4, ML_THRESHOLD = 0.8, ML_CRITICAL = 0.95;
+  const ML_LOGIT_POINTS = 6, ML_POINTS_MAX = 99, ML_CRITICAL_LOGIT = logit(ML_CRITICAL), UNIT_FLOOR = logit(ML_THRESHOLD);
+  function mlPoints(z) {
+    const ml = sigmoid(z);
+    if (ml <= ML_FLOOR) return 0;
+    if (ml < ML_THRESHOLD) return ANOMALY_SCORE * (ml - ML_FLOOR) / (ML_THRESHOLD - ML_FLOOR);
+    if (z < ML_CRITICAL_LOGIT) return ANOMALY_SCORE + (CRITICAL_SCORE - ANOMALY_SCORE) * (ml - ML_THRESHOLD) / (ML_CRITICAL - ML_THRESHOLD);
+    return Math.min(ML_POINTS_MAX, CRITICAL_SCORE + ML_LOGIT_POINTS * (z - ML_CRITICAL_LOGIT));
+  }
+
+  // ---------- decode the model (same layout main.php reads) ----------
+  const LEAF = 0x80, T = model.trees;
+  const shape = new Uint8Array(T), feat = [], uns = [], setc = [], leaf = [];
+  for (let i = 0; i < T; i++) shape[i] = parseInt(model.shape.substr(i * 2, 2), 16);
+  for (let i = 0; i < model.nodes.length / 7; i++) {
+    feat.push(parseInt(model.nodes.substr(i * 7, 3), 16));
+    uns.push(parseInt(model.nodes.substr(i * 7 + 3, 2), 16));
+    setc.push(parseInt(model.nodes.substr(i * 7 + 5, 2), 16));
+  }
+  for (let i = 0; i < model.leaves.length / 4; i++) {
+    const q = parseInt(model.leaves.substr(i * 4, 4), 16);
+    leaf.push((q >= 0x8000 ? q - 0x10000 : q) * model.scale);
+  }
+  const nOff = new Uint32Array(T), lOff = new Uint32Array(T);
+  for (let k = 1; k < T; k++) { nOff[k] = nOff[k - 1] + shape[k - 1] - 1; lOff[k] = lOff[k - 1] + shape[k - 1]; }
+  const NIB = {}; '0123456789abcdef'.split('').forEach((c, i) => { NIB[c] = i; NIB[c.toUpperCase()] = i; });
+  const bitOf = (hex, f) => (NIB[hex[f >> 2]] >> (f & 3)) & 1;
+  function walk(hex, k) {
+    const path = [];
+    let c = shape[k] > 1 ? 0 : LEAF;
+    while (c < LEAF) {
+      const i = nOff[k] + c, b = bitOf(hex, feat[i]);
+      path.push({ node: c, bucket: feat[i], bit: b });
+      c = b ? setc[i] : uns[i];
+    }
+    return { path, leaf: c - LEAF, value: leaf[lOff[k] + c - LEAF] };
+  }
+  function scoreHex(hex) { let z = model.bias; for (let k = 0; k < T; k++) z += walk(hex, k).value; return z; }
+
+  const B = data.buckets;
+  const ex = data.examples.map(e => {
+    const votes = new Float64Array(T), cum = new Float64Array(T + 1);
+    cum[0] = model.bias;
+    for (let k = 0; k < T; k++) { votes[k] = walk(e.hex, k).value; cum[k + 1] = cum[k] + votes[k]; }
+    const z = cum[T];
+    let zf = z, unitHit = -1;
+    e.units.forEach((u, i) => { const v = scoreHex(u); if (v >= UNIT_FLOOR && v > zf) { zf = v; unitHit = i; } });
+    let bits = 0; for (let b = 0; b < model.buckets; b++) bits += bitOf(e.hex, b);
+    return Object.assign({}, e, { votes, cum, z, zf, unitHit, bits });
+  });
+  const colorOf = e => e.label === 'shell' ? css('--shell') : css('--benign');
+  let sel = 0;
+  const listeners = [];
+  function select(i) { sel = i; listeners.forEach(f => f()); }
+
+  // ---------- hero stats ----------
+  const used = Object.keys(B).length;
+  document.getElementById('heroStats').replaceChildren(
+    ...[[num(T), 'trees, 31 leaves each'], [num(data.stats.nodes), 'yes/no splits'], [num(used) + ' / ' + num(model.buckets), 'bits the trees ever test'], [model.bias.toFixed(2), 'starting logit (bias)']]
+      .map(([b, t]) => h('div', { class: 'stat' }, h('b', null, b), h('span', null, t))));
+
+  // ---------- layout ----------
+  const exPicker = () => h('div', { class: 'seg', role: 'group', 'aria-label': 'Example file' }, ex.map((e, i) => {
+    const b = h('button', { class: 'chip', 'aria-pressed': String(i === sel), onclick: () => select(i) }, h('span', { class: 'dot', style: 'background:' + colorOf(e) }), e.name);
+    listeners.push(() => b.setAttribute('aria-pressed', String(i === sel)));
+    return b;
+  }));
+
+  app.replaceChildren(
+    sec('pipe', 'From file to score', 'The browser does all of this in JavaScript after the PHP side sends the bitmap. Nothing here executes the scanned file; it is only tokenized.', pipeline()),
+    sec('votes', 'Watch 1,400 trees vote', 'Pick a file. The line starts at the bias and each tree nudges it up (toward shell) or down (toward benign). The scanner flags a file once its logit passes the 0.8 line.', h('div', { class: 'card' }, h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' }, exPicker()), voteChart(), voteFacts())),
+    sec('bits', 'What the trees see', 'The whole file as 64 × 64 bits. Each lit cell is a bucket where at least one feature string of this file landed. Hover a cell to see which strings share it.', h('div', { class: 'card' }, bitmap())),
+    sec('tree', 'Inside one tree', 'Each node tests one bit: left when it is off, right when it is on. The highlighted path is the selected file\'s walk, and the leaf it reaches is that tree\'s vote.', treeExplorer()),
+    sec('buckets', 'What the model looks at', 'Which buckets move scores the most, averaged over ' + num(data.stats.nShell) + ' shell files and a sample of ' + num(data.stats.nBenign) + ' benign files from the training corpora.', bucketSection()),
+    sec('forest', 'Shape of the forest', 'How deep the trees grow, how big their votes are, and where the training files land.', forest()),
+  );
+  select(0);
+
+  function sec(id, title, lede, ...body) {
+    return h('section', { id }, h('div', { class: 'wrap' }, h('h2', null, title), h('p', { class: 'lede' }, lede), ...body));
+  }
+
+  // ---------- pipeline ----------
+  function pipeline() {
+    const steps = [
+      ['Tokenize', 'PHP tokens of the whole file, plus each top-level function or class and 150-token windows as extra units.'],
+      ['Feature strings', h('span', null, 'Token pairs, variable and function names, string shapes, rule shapes, size buckets: ', h('code', null, 'c:eval'), ', ', h('code', null, 'b:T_EVAL ('), ', ', h('code', null, 'f:ent24'), '.')],
+      ['Hash to bits', h('span', null, h('code', null, 'crc32(s) & 4095'), ' picks one of 4,096 bits. Different strings can share a bit.')],
+      ['1,400 trees', 'Each tree walks about 15 bit tests deep to one of 31 leaves. The leaves are summed with the bias into a logit.'],
+      ['Points', 'Above 0.4 the file earns points, 8 at 0.8, 15 at 0.95, then 6 per logit unit, capped at 99.'],
+    ];
+    const box = h('div', { class: 'pipeline' }, steps.map(([t, p]) => h('div', null, h('h3', null, t), h('p', null, p))));
+    return h('div', null, box, h('div', { class: 'grid2', style: 'margin-top:16px' },
+      h('div', { class: 'card' }, h('h3', null, 'Logit to points'), h('p', { class: 'sub' }, 'The ML part of a file\'s threat score. A blacklist hit is 100 on its own.'), pointsChart()),
+      h('div', { class: 'card' }, h('h3', null, 'Units catch injected code'), h('p', { class: 'sub' }, 'A shell pasted into a big legitimate file gets diluted in the whole-file bitmap. Each function, class and window is scored on its own too, and the file takes the highest unit score that clears 0.8.'), unitChart()),
+    ));
+  }
+
+  function pointsChart() {
+    const W = 460, H = 220, m = { l: 34, r: 12, t: 10, b: 30 };
+    const x = z => m.l + (z + 2) / 22 * (W - m.l - m.r), y = p => H - m.b - p / 100 * (H - m.t - m.b);
+    const pts = []; for (let z = -2; z <= 20; z += 0.05) pts.push(x(z).toFixed(1) + ',' + y(mlPoints(z)).toFixed(1));
+    const g = s('g', { class: 'axis' });
+    for (const p of [0, 25, 50, 75, 100]) g.append(s('line', { x1: m.l, x2: W - m.r, y1: y(p), y2: y(p) }), s('text', { x: m.l - 6, y: y(p) + 4, 'text-anchor': 'end' }, p));
+    for (const z of [0, 5, 10, 15, 20]) g.append(s('text', { x: x(z), y: H - m.b + 16, 'text-anchor': 'middle' }, z));
+    g.append(s('text', { x: W - m.r, y: H - 2, 'text-anchor': 'end' }, 'logit →'));
+    const marks = s('g');
+    for (const [p, lab] of [[ML_FLOOR, '0.4'], [ML_THRESHOLD, '0.8'], [ML_CRITICAL, '0.95']]) {
+      const z = logit(p);
+      marks.append(s('line', { x1: x(z), x2: x(z), y1: m.t, y2: H - m.b, stroke: css('--text-3'), 'stroke-dasharray': '3 3', 'stroke-width': 1 }));
+      marks.append(s('text', { x: x(z) + 3, y: m.t + 10 + (p === ML_THRESHOLD ? 12 : p === ML_CRITICAL ? 24 : 0), class: 'lbl' }, lab));
+    }
+    const cross = s('line', { y1: m.t, y2: H - m.b, stroke: css('--text-3'), 'stroke-width': 1, visibility: 'hidden' });
+    const dot = s('circle', { r: 4, fill: css('--shell'), stroke: css('--surface'), 'stroke-width': 2, visibility: 'hidden' });
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'ML points by logit: zero up to probability 0.4, 8 at 0.8, 15 at 0.95, then 6 per logit unit up to 99.' },
+      g, marks, s('polyline', { points: pts.join(' '), fill: 'none', stroke: css('--shell'), 'stroke-width': 2, 'stroke-linejoin': 'round' }), cross, dot);
+    const wrap = h('div', { class: 'chart' }, svg);
+    svg.addEventListener('pointermove', ev => {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+      const z = Math.max(-2, Math.min(20, (px - m.l) / (W - m.l - m.r) * 22 - 2));
+      const p = mlPoints(z);
+      cross.setAttribute('x1', x(z)); cross.setAttribute('x2', x(z)); cross.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', x(z)); dot.setAttribute('cy', y(p)); dot.setAttribute('visibility', 'visible');
+      showTip(wrap, (ev.clientX - r.left), (ev.clientY - r.top), [tipTitle('logit ' + z.toFixed(2) + ' · probability ' + sigmoid(z).toFixed(3)), tipRow(css('--shell'), p.toFixed(1) + ' points')]);
+    });
+    svg.addEventListener('pointerleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+    return wrap;
+  }
+
+  function unitChart() {
+    const wrap = h('div', { class: 'chart' });
+    function draw() {
+      const e = ex[sel];
+      const scores = e.units.map(u => scoreHex(u));
+      const all = [{ name: 'whole file', z: e.z, whole: true }].concat(scores.map((z, i) => ({ name: 'unit ' + (i + 1), z })));
+      const W = 460, H = 220, m = { l: 34, r: 12, t: 10, b: 30 };
+      const lo = Math.min(-12, ...all.map(a => a.z)), hi = Math.max(20, ...all.map(a => a.z));
+      const y = z => H - m.b - (z - lo) / (hi - lo) * (H - m.t - m.b);
+      const n = all.length, bw = Math.max(2, Math.min(24, (W - m.l - m.r) / n - 2));
+      const x = i => m.l + (i + 0.5) * (W - m.l - m.r) / n;
+      const g = s('g', { class: 'axis' });
+      for (let t = Math.ceil(lo / 5) * 5; t <= hi; t += 5) g.append(s('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }), s('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, t));
+      g.append(s('text', { x: m.l, y: H - 8 }, 'whole file, then each unit'));
+      const bars = s('g');
+      all.forEach((a, i) => {
+        const y0 = y(0), y1 = y(a.z), top = Math.min(y0, y1), hgt = Math.max(1, Math.abs(y1 - y0));
+        const fill = a.z >= 0 ? css('--shell') : css('--benign');
+        const r = s('rect', { x: x(i) - bw / 2, y: top, width: bw, height: hgt, rx: Math.min(3, bw / 2), fill, opacity: a.whole ? 1 : (a.z >= UNIT_FLOOR ? 0.95 : 0.45), tabindex: 0 });
+        const hit = s('rect', { x: x(i) - (W - m.l - m.r) / n / 2, y: m.t, width: (W - m.l - m.r) / n, height: H - m.t - m.b, fill: 'transparent' });
+        const show = ev => { const br = wrap.getBoundingClientRect(); showTip(wrap, ev.clientX ? ev.clientX - br.left : x(i) / W * br.width, ev.clientY ? ev.clientY - br.top : 40, [tipTitle(a.name), tipRow(fill, 'logit ' + fmt(a.z), a.whole ? '' : (a.z >= UNIT_FLOOR ? 'clears 0.8' : 'below 0.8, ignored'))]); };
+        hit.addEventListener('pointermove', show); hit.addEventListener('pointerleave', hideTip);
+        r.addEventListener('focus', show); r.addEventListener('blur', hideTip);
+        bars.append(r, hit);
+      });
+      const fl = s('g');
+      fl.append(s('line', { x1: m.l, x2: W - m.r, y1: y(UNIT_FLOOR), y2: y(UNIT_FLOOR), stroke: css('--text-3'), 'stroke-dasharray': '3 3' }), s('text', { x: W - m.r, y: y(UNIT_FLOOR) - 4, 'text-anchor': 'end', class: 'lbl' }, '0.8'));
+      wrap.replaceChildren(s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Logit of the whole file and of each unit for ' + e.name }, g, s('line', { x1: m.l, x2: W - m.r, y1: y(0), y2: y(0), stroke: css('--text-3') }), bars, fl),
+        h('p', { class: 'note' }, e.units.length ? e.name + ': ' + e.units.length + ' units. ' + (e.unitHit >= 0 ? 'Unit ' + (e.unitHit + 1) + ' raises the file to ' + fmt(e.zf) + '.' : 'No unit beats the whole-file score, so the file keeps ' + fmt(e.z) + '.') : e.name + ' is under 60 tokens, so it has no units.'));
+    }
+    listeners.push(draw);
+    return wrap;
+  }
+
+  // ---------- votes ----------
+  function voteChart() {
+    const wrap = h('div', { class: 'chart' });
+    const W = 960, H = 360, m = { l: 40, r: 190, t: 14, b: 32 };
+    let lo = Infinity, hi = -Infinity;
+    for (const e of ex) for (const v of e.cum) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    lo = Math.floor(lo / 5) * 5; hi = Math.ceil(hi / 5) * 5;
+    const x = k => m.l + k / T * (W - m.l - m.r), y = z => m.t + (hi - z) / (hi - lo) * (H - m.t - m.b);
+    function path(cum) { let d = ''; for (let k = 0; k <= T; k += (k < 50 ? 1 : 2)) d += (k ? 'L' : 'M') + x(k).toFixed(1) + ',' + y(cum[k]).toFixed(1); return d + 'L' + x(T).toFixed(1) + ',' + y(cum[T]).toFixed(1); }
+    function draw() {
+      const g = s('g', { class: 'axis' });
+      for (let t = lo; t <= hi; t += 5) g.append(s('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }), s('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, t));
+      for (const k of [0, 200, 400, 600, 800, 1000, 1200, 1400]) g.append(s('text', { x: x(k), y: H - m.b + 18, 'text-anchor': 'middle' }, k));
+      g.append(s('text', { x: W - m.r, y: H - 4, 'text-anchor': 'end' }, 'trees summed →'));
+      g.append(s('text', { x: m.l, y: m.t - 2 }, 'logit'));
+      const flag = s('g', null,
+        s('line', { x1: m.l, x2: W - m.r, y1: y(UNIT_FLOOR), y2: y(UNIT_FLOOR), stroke: css('--text-2'), 'stroke-dasharray': '4 4' }),
+        s('text', { x: m.l + 6, y: y(UNIT_FLOOR) - 6, class: 'lbl' }, 'flag line, probability 0.8'));
+      const lines = s('g');
+      const order = ex.map((e, i) => i).filter(i => i !== sel).concat([sel]);
+      for (const i of order) {
+        const e = ex[i], on = i === sel;
+        lines.append(s('path', { d: path(e.cum), fill: 'none', stroke: on ? colorOf(e) : css('--neutral'), 'stroke-width': on ? 2.5 : 1.5, 'stroke-linejoin': 'round' }));
+      }
+      // end labels, nudged apart
+      const ends = ex.map((e, i) => ({ i, y: y(e.cum[T]) })).sort((a, b) => a.y - b.y);
+      for (let j = 1; j < ends.length; j++) if (ends[j].y - ends[j - 1].y < 15) ends[j].y = ends[j - 1].y + 15;
+      const labs = s('g');
+      for (const en of ends) {
+        const e = ex[en.i], on = en.i === sel;
+        labs.append(s('text', { x: x(T) + 8, y: en.y + 4, style: 'font-size:12px;font-weight:' + (on ? 600 : 400) + ';fill:' + (on ? css('--text') : css('--text-3')) }, e.name + ' ' + fmt(e.cum[T], 1)));
+      }
+      const cross = s('line', { y1: m.t, y2: H - m.b, stroke: css('--text-3'), visibility: 'hidden' });
+      const dots = s('g');
+      const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Running logit over the 1,400 trees for each example file' }, g, flag, lines, labs, cross, dots);
+      svg.addEventListener('pointermove', ev => {
+        const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+        const k = Math.round(Math.max(0, Math.min(T, (px - m.l) / (W - m.l - m.r) * T)));
+        cross.setAttribute('x1', x(k)); cross.setAttribute('x2', x(k)); cross.setAttribute('visibility', 'visible');
+        dots.replaceChildren(...ex.map((e, i) => s('circle', { cx: x(k), cy: y(e.cum[k]), r: i === sel ? 4.5 : 3, fill: i === sel ? colorOf(e) : css('--neutral'), stroke: css('--surface'), 'stroke-width': 2 })));
+        const rows = ex.map((e, i) => ({ e, i, v: e.cum[k] })).sort((a, b) => b.v - a.v)
+          .map(o => tipRow(o.i === sel ? colorOf(o.e) : css('--neutral'), fmt(o.v), o.e.name));
+        showTip(wrap, ev.clientX - r.left, ev.clientY - r.top, [tipTitle(k === 0 ? 'Bias only' : 'After tree ' + num(k)), ...rows]);
+      });
+      svg.addEventListener('pointerleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dots.replaceChildren(); });
+      const legend = h('div', { class: 'legend' },
+        h('span', null, h('i', { class: 'ln', style: 'background:' + css('--shell') }), 'shell (selected)'),
+        h('span', null, h('i', { class: 'ln', style: 'background:' + css('--benign') }), 'benign (selected)'),
+        h('span', null, h('i', { class: 'ln', style: 'background:' + css('--neutral') }), 'other examples'));
+      wrap.replaceChildren(legend, h('div', { class: 'scroll' }, h('div', { style: 'min-width:560px' }, svg)));
+    }
+    listeners.push(draw);
+    return wrap;
+  }
+
+  function voteFacts() {
+    const box = h('div');
+    function draw() {
+      const e = ex[sel];
+      let up = 0, down = 0, big = 0;
+      for (let k = 0; k < T; k++) { if (e.votes[k] > 0) up++; else if (e.votes[k] < 0) down++; }
+      const half = e.cum[200] - e.cum[0];
+      const facts = [
+        [fmt(e.zf, 2), 'file logit' + (e.unitHit >= 0 ? ' (from a unit)' : '')],
+        [sigmoid(e.zf).toFixed(e.zf > 6 || e.zf < -6 ? 5 : 3), 'probability'],
+        [mlPoints(e.zf).toFixed(1), 'ML points'],
+        [num(up) + ' / ' + num(down), 'trees voting up / down'],
+        [Math.round(Math.abs(half) / Math.max(1e-9, Math.abs(e.cum[T] - e.cum[0])) * 100) + '%', 'of the move made by tree 200'],
+        [num(e.bits), 'bits set of 4,096'],
+      ];
+      const table = h('table', null, h('thead', null, h('tr', null, h('th', null, 'File'), h('th', null, 'Label'), h('th', { class: 'n' }, 'Tokens'), h('th', { class: 'n' }, 'Whole-file logit'), h('th', { class: 'n' }, 'File logit'), h('th', { class: 'n' }, 'Points'))),
+        h('tbody', null, ex.map(o => h('tr', null, h('td', null, h('span', { class: 'mono' }, o.path)), h('td', null, o.label), h('td', { class: 'n' }, num(o.tokens)), h('td', { class: 'n' }, fmt(o.z)), h('td', { class: 'n' }, fmt(o.zf)), h('td', { class: 'n' }, mlPoints(o.zf).toFixed(1))))));
+      box.replaceChildren(h('div', { class: 'kv' }, facts.map(([b, t]) => h('div', null, h('b', null, b), h('span', null, t)))),
+        h('details', null, h('summary', null, 'Show the examples as a table'), h('div', { class: 'scroll' }, table)));
+    }
+    listeners.push(draw);
+    return box;
+  }
+
+  // ---------- bitmap ----------
+  function bitmap() {
+    const N = 64, cell = 9, gap = 1, size = N * (cell + gap) - gap;
+    const canvas = h('canvas', { width: size * 2, height: size * 2, style: 'width:100%;max-width:' + size + 'px;height:auto;aspect-ratio:1;display:block;touch-action:none', role: 'img', 'aria-label': 'The 4,096-bit feature bitmap of the selected file' });
+    const wrap = h('div', { class: 'chart' }, canvas);
+    const legend = h('div', { class: 'legend' });
+    const info = h('p', { class: 'note' });
+    function draw() {
+      const e = ex[sel], ctx = canvas.getContext('2d');
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, size, size);
+      const on = colorOf(e), usedC = css('--cell-used'), off = css('--cell-off');
+      let setUsed = 0, setUnused = 0;
+      for (let b = 0; b < model.buckets; b++) {
+        const r = Math.floor(b / N), c = b % N, isSet = bitOf(e.hex, b), isUsed = !!B[b];
+        if (isSet && isUsed) setUsed++; else if (isSet) setUnused++;
+        ctx.fillStyle = isSet ? on : isUsed ? usedC : off;
+        ctx.globalAlpha = isSet && !isUsed ? 0.45 : 1;
+        ctx.fillRect(c * (cell + gap), r * (cell + gap), cell, cell);
+      }
+      ctx.globalAlpha = 1;
+      legend.replaceChildren(
+        h('span', null, h('i', { style: 'background:' + on }), 'set, tested by some tree'),
+        h('span', null, h('i', { style: 'background:' + on + ';opacity:.45' }), 'set, never tested'),
+        h('span', null, h('i', { style: 'background:' + usedC }), 'off, tested'),
+        h('span', null, h('i', { style: 'background:' + off }), 'off, never tested'));
+      info.textContent = e.name + ' sets ' + num(e.bits) + ' bits: ' + num(setUsed) + ' of them are tested by at least one tree, ' + num(setUnused) + ' are never looked at. The model only ever tests ' + num(used) + ' of the 4,096 bits.';
+    }
+    canvas.addEventListener('pointermove', ev => {
+      const r = canvas.getBoundingClientRect(), scale = size / r.width;
+      const c = Math.floor((ev.clientX - r.left) * scale / (cell + gap)), rr = Math.floor((ev.clientY - r.top) * scale / (cell + gap));
+      if (c < 0 || c >= N || rr < 0 || rr >= N) return hideTip();
+      const b = rr * N + c, info = B[b], isSet = bitOf(ex[sel].hex, b);
+      const rows = [tipTitle('Bit ' + b + ' · ' + (isSet ? 'set' : 'off') + ' · ' + (info ? num(info.n) + ' splits' : 'never tested'))];
+      if (info) for (const [f, cs, cb] of info.f.slice(0, 4)) rows.push(h('div', { class: 'r' }, h('span', { class: 'mono', style: 'color:var(--text)' }, f), h('span', null, num(cs) + ' / ' + num(cb))));
+      if (info) rows.push(h('div', { class: 'r' }, h('span', null, 'files with the string: shell / benign')));
+      showTip(wrap, ev.clientX - wrap.getBoundingClientRect().left, ev.clientY - wrap.getBoundingClientRect().top, rows);
+    });
+    canvas.addEventListener('pointerleave', hideTip);
+    listeners.push(draw);
+    return h('div', null, h('div', { class: 'row', style: 'margin-bottom:10px' }, exPicker()), legend, h('div', { class: 'grid2', style: 'align-items:start' }, wrap, h('div', null, info, topSet())));
+  }
+
+  function topSet() {
+    const box = h('div');
+    function draw() {
+      const e = ex[sel];
+      const rows = [];
+      for (const b in B) if (bitOf(e.hex, +b)) rows.push([+b, B[b]]);
+      const pushOf = r => e.label === 'shell' ? r[1].cs : r[1].cb;
+      rows.sort((a, b) => Math.abs(pushOf(b)) - Math.abs(pushOf(a)));
+      box.replaceChildren(h('h3', { style: 'font-size:15px;margin:14px 0 6px' }, 'Strongest set bits in this file'),
+        h('p', { class: 'note', style: 'margin-top:0' }, 'Ranked by the bucket\'s average push on ' + e.label + ' files (see "What the model looks at").'),
+        h('div', { class: 'scroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Bit'), h('th', null, 'Top strings in it'), h('th', { class: 'n' }, 'Avg push'))),
+          h('tbody', null, rows.slice(0, 8).map(([b, i]) => h('tr', null, h('td', { class: 'mono' }, b), h('td', null, i.f.slice(0, 2).map(([f]) => h('span', { class: 'feat mono' }, f))), h('td', { class: 'n' }, fmt(pushOf([b, i]), 3))))))));
+    }
+    listeners.push(draw);
+    return box;
+  }
+
+  // ---------- tree explorer ----------
+  function treeExplorer() {
+    let k = 0;
+    const input = h('input', { type: 'number', min: 1, max: T, value: 1, 'aria-label': 'Tree number' });
+    const go = v => { k = Math.max(0, Math.min(T - 1, v)); input.value = k + 1; draw(); };
+    input.addEventListener('change', () => go((parseInt(input.value, 10) || 1) - 1));
+    const prev = h('button', { class: 'btn', onclick: () => go(k - 1), 'aria-label': 'Previous tree' }, '←');
+    const next = h('button', { class: 'btn', onclick: () => go(k + 1), 'aria-label': 'Next tree' }, '→');
+    const movers = h('div', { class: 'movers' });
+    const treeBox = h('div', { class: 'chart' });
+    const walkBox = h('div');
+    const head = h('div', { class: 'kv' });
+
+    function layout(kk) {
+      // in-order leaves give x; depth gives y
+      const n0 = nOff[kk], nodes = [];
+      let li = 0, maxD = 0;
+      function rec(c, d) {
+        if (c >= LEAF) { const o = { leaf: c - LEAF, x: li++, d, v: leaf[lOff[kk] + c - LEAF] }; maxD = Math.max(maxD, d); nodes.push(o); return o; }
+        const i = n0 + c, a = rec(uns[i], d + 1), b = rec(setc[i], d + 1);
+        const o = { node: c, bucket: feat[i], x: (a.x + b.x) / 2, d, a, b }; nodes.push(o); return o;
+      }
+      const root = shape[kk] > 1 ? rec(0, 0) : rec(LEAF, 0);
+      return { root, nodes, leaves: li, maxD };
+    }
+
+    function draw() {
+      const e = ex[sel], w = walk(e.hex, k), L = layout(k);
+      const onPath = new Set(w.path.map(p => p.node));
+      const colW = 30, rowH = 26, m = { l: 24, r: 34, t: 18, b: 40 };
+      const W = m.l + m.r + (L.leaves - 1) * colW, H = m.t + m.b + L.maxD * rowH;
+      const X = n => m.l + n.x * colW, Y = n => m.t + n.d * rowH;
+      let vmax = 0; for (const n of L.nodes) if (n.leaf !== undefined) vmax = Math.max(vmax, Math.abs(n.v));
+      const sh = css('--shell'), bn = css('--benign'), mid = css('--mid');
+      const leafColor = v => mix(mid, v >= 0 ? sh : bn, Math.min(1, Math.abs(v) / (vmax || 1)));
+      const edges = s('g'), dots = s('g'), labels = s('g');
+      const pc = colorOf(e);
+      for (const n of L.nodes) {
+        if (n.leaf !== undefined) continue;
+        for (const [ch, isSet] of [[n.a, 0], [n.b, 1]]) {
+          const hot = onPath.has(n.node) && ((ch.leaf !== undefined && ch.leaf === w.leaf) || (ch.node !== undefined && onPath.has(ch.node)));
+          edges.append(s('path', { d: `M${X(n)},${Y(n)} L${X(ch)},${Y(ch)}`, stroke: hot ? pc : css('--neutral-2'), 'stroke-width': hot ? 3 : 1.25, fill: 'none', 'stroke-dasharray': isSet ? null : '3 3' }));
+        }
+      }
+      for (const n of L.nodes) {
+        const isLeaf = n.leaf !== undefined, hot = isLeaf ? n.leaf === w.leaf : onPath.has(n.node);
+        const c = isLeaf
+          ? s('rect', { x: X(n) - 7, y: Y(n) - 7, width: 14, height: 14, rx: 4, fill: leafColor(n.v), stroke: hot ? css('--text') : css('--surface'), 'stroke-width': hot ? 2.5 : 1.5, tabindex: 0 })
+          : s('circle', { cx: X(n), cy: Y(n), r: hot ? 6 : 4.5, fill: hot ? pc : css('--surface'), stroke: hot ? pc : css('--neutral'), 'stroke-width': 2, tabindex: 0 });
+        const hit = s('circle', { cx: X(n), cy: Y(n), r: 12, fill: 'transparent' });
+        const show = ev => {
+          const br = treeBox.getBoundingClientRect();
+          const px = ev && ev.clientX ? ev.clientX - br.left : X(n) / W * br.width, py = ev && ev.clientY ? ev.clientY - br.top : Y(n) / H * br.height;
+          if (isLeaf) showTip(treeBox, px, py, [tipTitle('Leaf ' + (n.leaf + 1) + (hot ? ' · this file ends here' : '')), tipRow(n.v >= 0 ? sh : bn, fmt(n.v, 4), n.v >= 0 ? 'toward shell' : 'toward benign')]);
+          else {
+            const info = B[n.bucket] || { f: [], n: 0 };
+            const rows = [tipTitle('Bit ' + n.bucket + ' · tested by ' + num(info.n) + ' nodes in the model')];
+            for (const [f, cs, cb] of info.f.slice(0, 4)) rows.push(h('div', { class: 'r' }, h('span', { class: 'mono', style: 'color:var(--text)' }, f), h('span', null, num(cs) + ' / ' + num(cb))));
+            if (hot) { const p = w.path.find(q => q.node === n.node); rows.push(h('div', { class: 'r' }, h('span', null, 'this file: bit ' + (p.bit ? 'on, goes right' : 'off, goes left')))); }
+            showTip(treeBox, px, py, rows);
+          }
+        };
+        for (const el of [c, hit]) { el.addEventListener('pointermove', show); el.addEventListener('pointerleave', hideTip); }
+        c.addEventListener('focus', () => show()); c.addEventListener('blur', hideTip);
+        dots.append(c, hit);
+      }
+      // leaf values under the leaves
+      for (const n of L.nodes) if (n.leaf !== undefined && n.leaf === w.leaf) labels.append(s('text', { x: X(n), y: Y(n) + 24, 'text-anchor': 'middle', style: 'font-size:12px;font-weight:600;fill:' + css('--text') }, fmt(n.v, 3)));
+      const svgW = Math.max(W, 300);
+      const svg = s('svg', { viewBox: `0 0 ${svgW} ${H}`, width: svgW, height: H, style: 'width:' + svgW + 'px;max-width:none', role: 'img', 'aria-label': 'Tree ' + (k + 1) + ' with the walk of ' + e.name + ' highlighted' }, edges, dots, labels);
+      const scroller = h('div', { class: 'scroll' }, svg);
+      treeBox.replaceChildren(h('div', { class: 'legend' },
+        h('span', null, h('i', { class: 'ln', style: 'background:' + css('--neutral') + ';opacity:.7' }), 'solid edge: bit on'),
+        h('span', null, h('i', { class: 'ln', style: 'background:repeating-linear-gradient(90deg,' + css('--neutral') + ' 0 3px,transparent 3px 6px)' }), 'dashed edge: bit off'),
+        h('span', null, h('i', { style: 'background:' + sh }), 'leaf toward shell'),
+        h('span', null, h('i', { style: 'background:' + bn }), 'leaf toward benign')),
+        scroller);
+      requestAnimationFrame(() => {
+        const leafNode = L.nodes.find(n => n.leaf === w.leaf);
+        const scale = svg.getBoundingClientRect().width / svgW;
+        scroller.scrollLeft = Math.max(0, X(leafNode) * scale - scroller.clientWidth / 2);
+      });
+
+      head.replaceChildren(...[
+        ['Tree ' + (k + 1), 'of ' + num(T)],
+        [fmt(w.value, 3), 'this tree\'s vote for ' + e.name],
+        [String(w.path.length), 'bit tests on the walk'],
+        [String(L.maxD), 'deepest leaf'],
+        [fmt(Math.min(...leaf.slice(lOff[k], lOff[k] + shape[k])), 3) + ' … ' + fmt(Math.max(...leaf.slice(lOff[k], lOff[k] + shape[k])), 3), 'leaf range'],
+      ].map(([b, t]) => h('div', null, h('b', { style: 'font-size:18px' }, b), h('span', null, t))));
+
+      walkBox.replaceChildren(h('h3', { style: 'font-size:15px;margin-bottom:6px' }, 'The walk, step by step'),
+        h('ol', { class: 'walk' }, w.path.map((p, j) => {
+          const info = B[p.bucket] || { f: [] };
+          return h('li', null, h('span', { class: 'dir', style: 'color:' + (p.bit ? pc : 'var(--text-2)') }, (j + 1) + '. bit ' + p.bucket + ' ' + (p.bit ? 'on → right' : 'off → left')), ' ',
+            info.f.slice(0, 2).map(([f]) => h('span', { class: 'feat mono' }, f)));
+        }), h('li', null, h('span', { class: 'dir' }, 'Leaf ' + (w.leaf + 1) + ': ' + fmt(w.value, 4)))));
+
+      // biggest votes for this file
+      const idx = Array.from({ length: T }, (_, i) => i).sort((a, b) => Math.abs(e.votes[b]) - Math.abs(e.votes[a])).slice(0, 10);
+      movers.replaceChildren(h('span', { class: 'note', style: 'margin:0 6px 0 0' }, 'Biggest votes for ' + e.name + ':'),
+        ...idx.map(i => h('button', { class: 'chip', 'aria-pressed': String(i === k), onclick: () => go(i) }, h('span', { class: 'dot', style: 'background:' + (e.votes[i] >= 0 ? sh : bn) }), 'tree ' + (i + 1) + ' ' + fmt(e.votes[i], 3))));
+    }
+    listeners.push(draw);
+    return h('div', null,
+      h('div', { class: 'card' },
+        h('div', { class: 'row', style: 'justify-content:space-between;gap:12px' }, exPicker(), h('div', { class: 'row' }, prev, input, next)),
+        h('div', { style: 'margin-top:10px' }, movers), head),
+      h('div', { class: 'card' }, treeBox, h('p', { class: 'note' }, 'Hover a node for the strings behind its bit. Wide trees scroll sideways.')),
+      h('div', { class: 'card' }, walkBox));
+  }
+
+  function mix(a, b, t) {
+    const pa = hex2rgb(a), pb = hex2rgb(b);
+    return 'rgb(' + pa.map((v, i) => Math.round(v + (pb[i] - v) * t)).join(',') + ')';
+  }
+  function hex2rgb(x) { x = x.replace('#', ''); if (x.length === 3) x = x.split('').map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(x.substr(i, 2), 16)); }
+
+  // ---------- buckets ----------
+  function bucketSection() {
+    const top = Object.entries(B).map(([b, v]) => [+b, v]).sort((a, b) => (b[1].cs - b[1].cb) - (a[1].cs - a[1].cb)).slice(0, 15);
+    return h('div', null,
+      h('div', { class: 'card' }, h('h3', null, 'The 15 buckets that separate shells from benign files most'),
+        h('p', { class: 'sub' }, 'Average push on the logit when a file of each kind walks past this bucket\'s nodes. The gap between the dots is how much the bucket separates the two.'),
+        h('div', { class: 'legend' }, h('span', null, h('span', { class: 'dot', style: 'background:' + css('--shell') }), 'shell files'), h('span', null, h('span', { class: 'dot', style: 'background:' + css('--benign') }), 'benign files')),
+        dumbbell(top),
+        h('p', { class: 'note' }, 'Approximate. Each step of a walk credits its bucket with the change in the average leaf below it. The model file has no training counts, so the averages are unweighted.')),
+      h('div', { class: 'card' }, h('h3', null, 'Every bucket the trees test'), h('p', { class: 'sub' }, num(used) + ' buckets. ' + num(data.stats.dict) + ' distinct feature strings from the corpora map into them. Search a string such as eval, $_post or T_EVAL.'), bucketTable()));
+  }
+
+  function dumbbell(rows) {
+    const wrap = h('div', { class: 'chart' });
+    const W = 960, rowH = 30, m = { l: 300, r: 30, t: 24, b: 10 }, H = m.t + m.b + rows.length * rowH;
+    let lo = 0, hi = 0; for (const [, v] of rows) { lo = Math.min(lo, v.cs, v.cb); hi = Math.max(hi, v.cs, v.cb); }
+    lo = Math.floor(lo * 10) / 10; hi = Math.ceil(hi * 10) / 10;
+    const x = v => m.l + (v - lo) / (hi - lo) * (W - m.l - m.r);
+    const g = s('g', { class: 'axis' });
+    for (let t = lo; t <= hi + 1e-9; t += 0.1) { const tt = Math.round(t * 10) / 10; g.append(s('line', { x1: x(tt), x2: x(tt), y1: m.t - 6, y2: H - m.b, stroke: tt === 0 ? css('--text-3') : null }), s('text', { x: x(tt), y: m.t - 10, 'text-anchor': 'middle' }, tt === 0 ? '0' : fmt(tt, 1))); }
+    const body = s('g');
+    rows.forEach(([b, v], i) => {
+      const yy = m.t + i * rowH + rowH / 2;
+      const name = v.f.slice(0, 2).map(f => f[0]).join('  ·  ');
+      body.append(s('text', { x: m.l - 12, y: yy + 4, 'text-anchor': 'end', style: 'font-size:12.5px;fill:' + css('--text') + ';font-family:ui-monospace,Menlo,Consolas,monospace' }, name.length > 40 ? name.slice(0, 39) + '…' : name));
+      body.append(s('line', { x1: x(v.cb), x2: x(v.cs), y1: yy, y2: yy, stroke: css('--neutral-2'), 'stroke-width': 2 }));
+      body.append(s('circle', { cx: x(v.cb), cy: yy, r: 5, fill: css('--benign'), stroke: css('--surface'), 'stroke-width': 2 }));
+      body.append(s('circle', { cx: x(v.cs), cy: yy, r: 5, fill: css('--shell'), stroke: css('--surface'), 'stroke-width': 2 }));
+      const hit = s('rect', { x: 0, y: yy - rowH / 2, width: W, height: rowH, fill: 'transparent', tabindex: 0 });
+      const show = ev => {
+        const br = wrap.getBoundingClientRect();
+        showTip(wrap, ev && ev.clientX ? ev.clientX - br.left : br.width / 2, ev && ev.clientY ? ev.clientY - br.top : (yy / H) * br.height, [
+          tipTitle('Bit ' + b + ' · ' + num(v.n) + ' nodes · ' + num(v.k) + ' strings'),
+          tipRow(css('--shell'), fmt(v.cs, 3), 'avg push, shells (set in ' + pct(v.rs) + ')'),
+          tipRow(css('--benign'), fmt(v.cb, 3), 'avg push, benign (set in ' + pct(v.rb) + ')'),
+          ...v.f.slice(0, 3).map(([f, cs, cb]) => h('div', { class: 'r' }, h('span', { class: 'mono', style: 'color:var(--text)' }, f), h('span', null, num(cs) + ' / ' + num(cb))))]);
+      };
+      hit.addEventListener('pointermove', show); hit.addEventListener('pointerleave', hideTip);
+      hit.addEventListener('focus', () => show()); hit.addEventListener('blur', hideTip);
+      body.append(hit);
+    });
+    wrap.append(h('div', { class: 'scroll' }, h('div', { style: 'min-width:640px' }, s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Average logit push of the top 15 buckets in shell and benign files' }, g, body))));
+    return wrap;
+  }
+
+  function bucketTable() {
+    const rows = Object.entries(B).map(([b, v]) => Object.assign({ b: +b, sep: v.cs - v.cb }, v));
+    const cols = [
+      ['b', 'Bit', true], [null, 'Top strings (files: shell / benign)', false], ['n', 'Nodes', true], ['rs', 'Set in shells', true], ['rb', 'Set in benign', true], ['cs', 'Push, shells', true], ['cb', 'Push, benign', true],
+    ];
+    let sortKey = 'n', dir = -1, q = '', limit = 40;
+    const search = h('input', { type: 'search', placeholder: 'Filter by feature string', 'aria-label': 'Filter buckets by feature string' });
+    const tbody = h('tbody');
+    const more = h('button', { class: 'btn', style: 'margin-top:10px' }, 'Show more');
+    const count = h('span', { class: 'note', style: 'margin:0' });
+    const headRow = h('tr', null, cols.map(([key, label]) => {
+      const th = h('th', { class: key && key !== 'b' ? 'n' : null, 'aria-sort': null });
+      if (key) { th.append(h('button', { onclick: () => { if (sortKey === key) dir = -dir; else { sortKey = key; dir = -1; } limit = 40; render(); } }, label)); }
+      else th.append(label);
+      th._key = key; return th;
+    }));
+    function render() {
+      const needle = q.trim().toLowerCase();
+      let list = rows;
+      if (needle) list = rows.filter(r => r.f.some(([f]) => f.toLowerCase().includes(needle)) || String(r.b) === needle);
+      list = list.slice().sort((a, b) => dir * (a[sortKey] - b[sortKey]));
+      for (const th of headRow.children) th.setAttribute('aria-sort', th._key === sortKey ? (dir < 0 ? 'descending' : 'ascending') : 'none');
+      tbody.replaceChildren(...list.slice(0, limit).map(r => h('tr', null,
+        h('td', { class: 'mono' }, r.b),
+        h('td', null, r.f.length ? r.f.slice(0, 4).map(([f, cs, cb]) => h('span', { class: 'feat mono' }, f, ' ', h('small', null, num(cs) + '/' + num(cb)))) : h('span', { class: 'note' }, 'no corpus string')),
+        h('td', { class: 'n' }, num(r.n)), h('td', { class: 'n' }, pct(r.rs)), h('td', { class: 'n' }, pct(r.rb)), h('td', { class: 'n' }, fmt(r.cs, 3)), h('td', { class: 'n' }, fmt(r.cb, 3)))));
+      count.textContent = num(Math.min(limit, list.length)) + ' of ' + num(list.length) + ' shown';
+      more.style.display = list.length > limit ? '' : 'none';
+    }
+    search.addEventListener('input', () => { q = search.value; limit = 40; render(); });
+    more.addEventListener('click', () => { limit += 60; render(); });
+    render();
+    return h('div', null, h('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' }, search, count),
+      h('div', { class: 'scroll' }, h('table', null, h('thead', null, headRow), tbody)), more);
+  }
+
+  // ---------- forest ----------
+  function forest() {
+    return h('div', null,
+      h('div', { class: 'card' }, h('h3', null, 'Where the training files land'), h('p', { class: 'sub' }, 'Whole-file logit, share of each group per 1-unit bin. Shells above the axis, benign files below. Units are left out here, so a few injected shells sit low.'), scoreHist()),
+      h('div', { class: 'grid2', style: 'margin-top:16px' },
+        h('div', { class: 'card' }, h('h3', null, 'Vote size by tree'), h('p', { class: 'sub' }, 'Highest and lowest leaf of each tree. Early trees make the big corrections, later ones fine-tune.'), leafBand()),
+        h('div', { class: 'card' }, h('h3', null, 'Tree depth'), h('p', { class: 'sub' }, 'Deepest leaf in each tree. Every tree has 31 leaves; lopsided ones grow deep.'), depthHist())));
+  }
+
+  function scoreHist() {
+    const wrap = h('div', { class: 'chart' });
+    const W = 960, H = 300, m = { l: 44, r: 14, t: 14, b: 30 };
+    const hs = data.hist.shell, hb = data.hist.benign, ns = hs.reduce((a, b) => a + b, 0), nb = hb.reduce((a, b) => a + b, 0);
+    let first = 80, last = 0; for (let i = 0; i < 80; i++) if (hs[i] || hb[i]) { first = Math.min(first, i); last = Math.max(last, i); }
+    first = Math.max(0, first - 1); last = Math.min(79, last + 1);
+    const n = last - first + 1, bw = (W - m.l - m.r) / n;
+    let mx = 0; for (let i = first; i <= last; i++) mx = Math.max(mx, hs[i] / ns, hb[i] / nb);
+    mx = Math.ceil(mx * 20) / 20;
+    const mid = m.t + (H - m.t - m.b) / 2, sc = (H - m.t - m.b) / 2 / mx;
+    const xz = z => m.l + (z + 40 - first) * bw;
+    const g = s('g', { class: 'axis' });
+    for (let t = -mx; t <= mx + 1e-9; t += 0.05) { const tt = Math.round(t * 100) / 100; g.append(s('line', { x1: m.l, x2: W - m.r, y1: mid - tt * sc, y2: mid - tt * sc }), s('text', { x: m.l - 6, y: mid - tt * sc + 4, 'text-anchor': 'end' }, Math.round(Math.abs(tt) * 100) + '%')); }
+    for (let z = Math.ceil((first - 40) / 5) * 5; z <= last - 40 + 1; z += 5) g.append(s('text', { x: xz(z), y: H - m.b + 18, 'text-anchor': 'middle' }, z));
+    const bars = s('g');
+    for (let i = first; i <= last; i++) {
+      const z = i - 40, x0 = m.l + (i - first) * bw + 1, w = Math.max(1, bw - 2);
+      const vs = hs[i] / ns, vb = hb[i] / nb;
+      if (vs > 0) bars.append(s('path', { d: barPath(x0, mid - 1, w, -Math.max(1, vs * sc)), fill: css('--shell') }));
+      if (vb > 0) bars.append(s('path', { d: barPath(x0, mid + 1, w, Math.max(1, vb * sc)), fill: css('--benign') }));
+      const hit = s('rect', { x: m.l + (i - first) * bw, y: m.t, width: bw, height: H - m.t - m.b, fill: 'transparent' });
+      hit.addEventListener('pointermove', ev => { const br = wrap.getBoundingClientRect(); showTip(wrap, ev.clientX - br.left, ev.clientY - br.top, [tipTitle('logit ' + z + ' to ' + (z + 1)), tipRow(css('--shell'), pct(vs), num(hs[i]) + ' shell files'), tipRow(css('--benign'), pct(vb), num(hb[i]) + ' benign files')]); });
+      hit.addEventListener('pointerleave', hideTip);
+      bars.append(hit);
+    }
+    const fl = s('g', null, s('line', { x1: xz(UNIT_FLOOR), x2: xz(UNIT_FLOOR), y1: m.t, y2: H - m.b, stroke: css('--text-2'), 'stroke-dasharray': '4 4' }), s('text', { x: xz(UNIT_FLOOR) + 5, y: m.t + 10, class: 'lbl' }, 'flag line'));
+    const labs = s('g', null, s('text', { x: W - m.r, y: m.t + 12, 'text-anchor': 'end', style: 'font-size:12px;fill:' + css('--text') }, 'shells (' + num(ns) + ')'), s('text', { x: m.l + 8, y: H - m.b - 8, style: 'font-size:12px;fill:' + css('--text') }, 'benign (' + num(nb) + ' sampled)'));
+    wrap.append(h('div', { class: 'scroll' }, h('div', { style: 'min-width:560px' }, s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Histogram of whole-file logits, shells above the axis and benign files below' }, g, s('line', { x1: m.l, x2: W - m.r, y1: mid, y2: mid, stroke: css('--text-3') }), bars, fl, labs))));
+    return wrap;
+  }
+  // bar with 4px rounded data end, anchored square at the baseline; dh < 0 grows up
+  function barPath(x, y0, w, dh) {
+    const r = Math.min(4, w / 2, Math.abs(dh));
+    if (dh < 0) { const y1 = y0 + dh; return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`; }
+    const y1 = y0 + dh; return `M${x},${y0}V${y1 - r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 - r}V${y0}Z`;
+  }
+
+  function leafBand() {
+    const wrap = h('div', { class: 'chart' });
+    const W = 480, H = 240, m = { l: 40, r: 10, t: 10, b: 30 };
+    const lo = Math.min(...data.lo), hi = Math.max(...data.hi);
+    const x = k => m.l + k / (T - 1) * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+    let up = '', dn = '';
+    for (let k = 0; k < T; k++) { up += (k ? 'L' : 'M') + x(k).toFixed(1) + ',' + y(data.hi[k]).toFixed(1); }
+    for (let k = T - 1; k >= 0; k--) dn += 'L' + x(k).toFixed(1) + ',' + y(data.lo[k]).toFixed(1);
+    const g = s('g', { class: 'axis' });
+    for (const t of [-0.2, 0, 0.2, 0.4]) if (t >= lo && t <= hi) g.append(s('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t === 0 ? css('--text-3') : null }), s('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, t));
+    for (const k of [1, 350, 700, 1050, 1400]) g.append(s('text', { x: x(k - 1), y: H - m.b + 18, 'text-anchor': 'middle' }, k));
+    const cross = s('line', { y1: m.t, y2: H - m.b, stroke: css('--text-3'), visibility: 'hidden' });
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Range of leaf values for each of the 1,400 trees' }, g,
+      s('path', { d: up + dn + 'Z', fill: css('--benign'), opacity: 0.25 }),
+      s('path', { d: up, fill: 'none', stroke: css('--shell'), 'stroke-width': 1.25 }),
+      s('path', { d: 'M' + dn.slice(1), fill: 'none', stroke: css('--benign'), 'stroke-width': 1.25 }), cross);
+    svg.addEventListener('pointermove', ev => {
+      const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) / r.width * W;
+      const k = Math.round(Math.max(0, Math.min(T - 1, (px - m.l) / (W - m.l - m.r) * (T - 1))));
+      cross.setAttribute('x1', x(k)); cross.setAttribute('x2', x(k)); cross.setAttribute('visibility', 'visible');
+      showTip(wrap, ev.clientX - r.left, ev.clientY - r.top, [tipTitle('Tree ' + (k + 1)), tipRow(css('--shell'), fmt(data.hi[k], 3), 'highest leaf'), tipRow(css('--benign'), fmt(data.lo[k], 3), 'lowest leaf')]);
+    });
+    svg.addEventListener('pointerleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); });
+    wrap.append(h('div', { class: 'legend' }, h('span', null, h('i', { class: 'ln', style: 'background:' + css('--shell') }), 'highest leaf'), h('span', null, h('i', { class: 'ln', style: 'background:' + css('--benign') }), 'lowest leaf')), svg);
+    return wrap;
+  }
+
+  function depthHist() {
+    const wrap = h('div', { class: 'chart' });
+    const cnt = {}; let dmin = 99, dmax = 0;
+    for (const d of data.depth) { cnt[d] = (cnt[d] || 0) + 1; dmin = Math.min(dmin, d); dmax = Math.max(dmax, d); }
+    const W = 480, H = 240, m = { l: 36, r: 10, t: 10, b: 30 };
+    const n = dmax - dmin + 1, bw = (W - m.l - m.r) / n;
+    let mx = 0; for (const k in cnt) mx = Math.max(mx, cnt[k]); mx = Math.ceil(mx / 50) * 50;
+    const y = v => H - m.b - v / mx * (H - m.t - m.b);
+    const g = s('g', { class: 'axis' });
+    for (let t = 0; t <= mx; t += 50) g.append(s('line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }), s('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, t));
+    const bars = s('g');
+    for (let d = dmin; d <= dmax; d++) {
+      const x0 = m.l + (d - dmin) * bw, v = cnt[d] || 0;
+      if (v) bars.append(s('path', { d: barPath(x0 + 1, y(0), bw - 2, -(y(0) - y(v))), fill: css('--benign') }));
+      if ((d - dmin) % 2 === 0) g.append(s('text', { x: x0 + bw / 2, y: H - m.b + 16, 'text-anchor': 'middle' }, d));
+      const hit = s('rect', { x: x0, y: m.t, width: bw, height: H - m.t - m.b, fill: 'transparent' });
+      hit.addEventListener('pointermove', ev => { const br = wrap.getBoundingClientRect(); showTip(wrap, ev.clientX - br.left, ev.clientY - br.top, [tipTitle('Depth ' + d), tipRow(css('--benign'), num(v), 'trees')]); });
+      hit.addEventListener('pointerleave', hideTip);
+      bars.append(hit);
+    }
+    g.append(s('text', { x: W - m.r, y: H - 2, 'text-anchor': 'end' }, 'depth →'));
+    wrap.append(s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Histogram of tree depths, from ' + dmin + ' to ' + dmax }, g, bars));
+    return wrap;
+  }
+
+  // SVG colors are read from the theme tokens at draw time; follow a theme change
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', () => location.reload());
+  new MutationObserver(() => location.reload()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+</script>
+</body>
+</html>
